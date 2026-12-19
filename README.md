@@ -43,6 +43,7 @@ Tando needs no API key and makes no paid calls of its own: sessions run on your 
 - **Queue** runs tasks unattended, one by one, each in its own worktree, for review later.
 - **Reader** renders Markdown with Mermaid diagrams and copy buttons; edit with live preview or export to PDF.
 - Right-click a tab for **Continue in a new tab**; the **▾** next to **+** picks the model for new tabs.
+- **Open-source models:** **▾ → New tabs: open-source model…** lists your [Ollama](https://ollama.com) models and Ollama's cloud models. Claude Code stays the agent; Tando points it at Ollama, which speaks the same API. Cloud models need a one-time `ollama signin` (free tier); local models need enough RAM and tool support (Qwen 3 4B or larger works best).
 - Light, dark and high-contrast themes, layouts, permission rules, snippets, notes per tab, and **phone access** to watch sessions and answer prompts from your phone on the same Wi-Fi (off by default, behind a secret link).
 
 ## How it works

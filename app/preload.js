@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('meta', {
   setupCheck: () => ipcRenderer.invoke('setup:check'),
 
   createSession: (opts) => ipcRenderer.invoke('session:create', opts),
+  ollamaModels: () => ipcRenderer.invoke('ollama:models'),
   attach: (id, cols, rows) => ipcRenderer.invoke('session:attach', id, cols, rows),
   write: (id, data) => ipcRenderer.send('session:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('session:resize', id, cols, rows),

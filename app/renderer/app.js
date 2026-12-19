@@ -207,10 +207,17 @@ function tile(s, small = false) {
   const k = st === 'needs' || st === 'done' || st === 'paused' ? st : s.info.kind === 'shell' ? 'shell' : st === 'working' ? 'working' : 'idle';
   return el('span', { className: `tile ${st}${small ? ' sm' : ''}`, innerHTML: svg(k) });
 }
+/** "opus" -> "Opus", "ollama:glm-5.2:cloud" -> "glm-5.2 ☁" (open-source via Ollama). */
+function modelLabel(m) {
+  if (!m) return '';
+  if (m.startsWith('ollama:')) return m.slice(7).replace(/[-:]cloud$/, ' ☁');
+  return m.replace(/^./, (c) => c.toUpperCase());
+}
+
 function rowMeta(s) {
   const st = statusOf(s);
   if (st === 'needs') return isPermission(s) ? 'permission' : 'waiting';
-  if (st === 'working') return s.info.model || 'working';
+  if (st === 'working') return modelLabel(s.info.model) || 'working';
   if (st === 'paused') return s.info.asleep ? 'asleep' : 'paused';
   return st === 'done' ? 'done' : s.info.kind === 'shell' ? 'shell' : 'idle';
 }
@@ -228,7 +235,7 @@ function renderHead() {
   head.replaceChildren(...[
     tile(s, true), nm,
     el('span', { className: 'pj', textContent: base(s.info.project) }),
-    s.info.kind === 'claude' ? el('span', { className: 'chip', textContent: s.info.model || 'default model' }) : el('span', { className: 'chip', textContent: 'PowerShell' }),
+    s.info.kind === 'claude' ? el('span', { className: 'chip', textContent: modelLabel(s.info.model) || 'default model', title: s.info.model || '' }) : el('span', { className: 'chip', textContent: 'PowerShell' }),
     s.info.isolated ? el('span', { className: 'chip br', title: 'Runs on its own branch and worktree', innerHTML: svg('branch') }, s.info.isolated.branch) : null,
     el('span', { className: 'st ' + st, textContent: st === 'needs' ? (isPermission(s) ? 'Needs your permission' : 'Waiting for you') : STATUS_LABEL[st] }),
     close].filter(Boolean));
@@ -247,7 +254,7 @@ function renderInspector() {
     ['Status', el('span', { className: 'v' }, el('span', { className: 'pip', style: `background:${pipColor}` }), st === 'needs' ? 'Needs you' : STATUS_LABEL[st].replace(/^./, (c) => c.toUpperCase()))],
     ['Project', base(s.info.project)],
     ['Kind', s.info.kind === 'claude' ? 'Claude Code' : 'PowerShell'],
-    s.info.kind === 'claude' ? ['Model', s.info.model ? s.info.model.replace(/^./, (c) => c.toUpperCase()) : 'Default'] : null,
+    s.info.kind === 'claude' ? ['Model', s.info.model ? modelLabel(s.info.model) + (s.info.model.startsWith('ollama:') ? ' (Ollama)' : '') : 'Default'] : null,
     branch ? ['Branch', branch + (s.info.isolated ? ' (own worktree)' : '')] : null,
     tok ? ['Tokens', fmt(tok.total)] : null,
   ].filter(Boolean);
@@ -756,7 +763,7 @@ function renderQueue() {
     return el('div', { className: 'qitem' },
       el('div', { className: 'qtop' },
         el('span', { className: 'qstatus ' + q.status, textContent: q.status === 'done' ? 'ready to review' : q.status }),
-        el('span', { className: 'qmeta', textContent: `${q.model || 'default model'}${q.yolo ? ' · shell allowed' : ''} · ${when}` })),
+        el('span', { className: 'qmeta', textContent: `${modelLabel(q.model) || 'default model'}${q.yolo ? ' · shell allowed' : ''} · ${when}` })),
       el('div', { className: 'qtask', textContent: q.task }),
       q.status === 'running' && q.log?.length ? el('div', { className: 'qlog', textContent: q.log.slice(-8).join('\n') }) : null,
       q.summary && q.status !== 'running' ? el('div', { className: 'qsum', textContent: q.summary }) : null,
@@ -1053,9 +1060,15 @@ function score(q, p) {
   return s - p.length * 0.05;
 }
 
+let modelChoices = null; // null while loading
+
 function openQuick(mode = 'open') {
   quickMode = mode;
-  $('#quickInput').placeholder = mode === 'start' ? 'Pick a file to start Claude on' : 'Search files by name';
+  $('#quickInput').placeholder = mode === 'model' ? 'Pick an open-source model for new Claude tabs'
+    : mode === 'start' ? 'Pick a file to start Claude on' : 'Search files by name';
+  $('#quickFoot').replaceChildren(...(mode === 'model'
+    ? ['Enter use for new tabs', 'Cloud models: free tier, "ollama signin" once']
+    : ['Enter open', 'Alt+Enter mention in Claude']).map((t) => el('span', { textContent: t })));
   $('#quick').hidden = false;
   $('#quickInput').value = '';
   renderQuick();
@@ -1066,8 +1079,44 @@ function closeQuick() {
   S.sessions.get(S.active)?.term.focus();
 }
 
+/** Open-source models (Ollama, local and cloud) for new tabs. Claude Code is still the agent. */
+async function openModelPicker() {
+  modelChoices = null;
+  openQuick('model');
+  let r;
+  try { r = await api.ollamaModels(); } catch (e) { r = { running: false, local: [], cloud: [], error: e.message }; }
+  const gb = (b) => (b ? `${(b / 1e9).toFixed(1)} GB` : '');
+  const cloudNote = r.signedIn === false ? 'cloud · run "ollama signin" once' : 'cloud · free tier';
+  modelChoices = [
+    ...r.local.map((m) => ({ model: 'ollama:' + m.name, name: m.name, detail: ['on this PC', m.params, gb(m.size)].filter(Boolean).join(' · ') })),
+    ...r.cloud.map((n) => ({ model: 'ollama:' + n, name: n, detail: cloudNote })),
+  ];
+  modelChoices.note = !r.running ? "Ollama isn't running or isn't installed (ollama.com)"
+    : !modelChoices.length ? 'No models yet: run "ollama pull qwen3:4b" or "ollama signin"' : '';
+  if (!$('#quick').hidden && quickMode === 'model') renderQuick();
+}
+
+function renderModelQuick(q) {
+  const cur = store.get('meta.model', '');
+  if (!modelChoices) { $('#quickList').replaceChildren(el('div', { className: 'qrow muted', textContent: 'Looking for models…' })); return; }
+  const back = { model: '', name: "Claude (Tando's default)", detail: 'back to your Claude subscription' };
+  quickItems = [back, ...modelChoices].filter((m) => !q || score(q, m.name) >= 0);
+  quickSel = Math.min(quickSel, Math.max(0, quickItems.length - 1));
+  $('#quickList').replaceChildren(...quickItems.map((m, i) => {
+    const r = el('button', { className: 'qrow' + (i === quickSel ? ' sel' : '') },
+      el('span', { className: 'qn', textContent: m.name }),
+      el('span', { className: 'qd', textContent: m.detail }),
+      m.model === cur ? el('span', { className: 'badge', textContent: 'current' }) : null);
+    r.onclick = () => pickQuick(m, false);
+    return r;
+  }));
+  if (modelChoices.note) $('#quickList').append(el('div', { className: 'qrow muted', textContent: modelChoices.note }));
+  $('#quickList').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
 function renderQuick() {
   const q = $('#quickInput').value.trim().toLowerCase();
+  if (quickMode === 'model') return renderModelQuick(q);
   const recentChanged = (p) => (changeOf(p) ? 20 : 0);
   quickItems = S.files
     .map((p) => ({ p, s: score(q, p) + recentChanged(p) }))
@@ -1091,6 +1140,10 @@ function renderQuick() {
 
 function pickQuick(p, alt) {
   closeQuick();
+  if (quickMode === 'model') {
+    store.set('meta.model', p.model);
+    return toast(p.model ? `New Claude tabs use ${p.name} through Ollama` : "New Claude tabs use Claude's default model");
+  }
   if (quickMode === 'start') return startOnFile(p);
   if (alt) return mention(p);
   openFile(p);
@@ -1127,7 +1180,7 @@ function projectMenu() {
 function newMenu() {
   const r = $('#newMenuBtn').getBoundingClientRect();
   const cur = store.get('meta.model', '');
-  const pick = (m) => () => { store.set('meta.model', m); toast(`New Claude tabs use ${m || "Claude's default model"}`); };
+  const pick = (m) => () => { store.set('meta.model', m); toast(`New Claude tabs use ${modelLabel(m) || "Claude's default model"}`); };
   showMenu(r.left, r.bottom + 4, [
     ['New Claude session', () => newSession('claude'), 'Ctrl T'],
     ['New isolated session (own branch)', () => F.newIsolated(), ''],
@@ -1136,6 +1189,7 @@ function newMenu() {
     null,
     ...[['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]
       .map(([m, label]) => [`New tabs: ${label}`, pick(m), cur === m ? '●' : '']),
+    [cur.startsWith('ollama:') ? `New tabs: ${modelLabel(cur)} (Ollama)…` : 'New tabs: open-source model…', openModelPicker, cur.startsWith('ollama:') ? '●' : ''],
   ]);
 }
 
@@ -1367,6 +1421,16 @@ async function boot() {
   $('#pdfBtn').onclick = () => C.exportPdf();
   $('#mentionBtn').onclick = () => S.open && mention(S.open.path);
   $('#quickInput').oninput = () => { quickSel = 0; renderQuick(); };
+  // The queue can run on open-source models too: list Ollama's the first time the menu is opened.
+  $('#queueModel').addEventListener('focus', async function fill() {
+    $('#queueModel').removeEventListener('focus', fill);
+    try {
+      const r = await api.ollamaModels();
+      const opts = [...r.local.map((m) => m.name), ...r.cloud];
+      if (opts.length) $('#queueModel').append(el('optgroup', { label: 'Open-source (Ollama)' },
+        ...opts.map((n) => el('option', { value: 'ollama:' + n, textContent: n }))));
+    } catch { /* no Ollama: Claude models only */ }
+  });
   $('#quick').onclick = (e) => { if (e.target === $('#quick')) closeQuick(); };
   for (const b of $('#viewToggle').children) {
     b.onclick = () => { if (S.open) { S.open.mode = b.dataset.mode; openFile(S.open.path); } };

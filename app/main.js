@@ -15,6 +15,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const pty = require('@lydell/node-pty');
 const MarkdownIt = require('markdown-it');
+const ollama = require('./lib/ollama');
 
 const APP_DIR = __dirname;
 let win = null;
@@ -411,9 +412,25 @@ function nextQueued() {
   item.log = [];
   saveState();
   sendQueue();
-  const agent = item.model ? `claude:${item.model}` : 'claude';
+  if (ollama.isOllama(item.model)) {
+    queueProc = 'starting'; // holds the slot while Ollama wakes up
+    ollama.ensureRunning().then(() => runQueued(item), (e) => {
+      queueProc = null;
+      Object.assign(item, { status: 'failed', summary: e.message, endedAt: Date.now() });
+      saveState();
+      nextQueued();
+    });
+    return;
+  }
+  runQueued(item);
+}
+
+function runQueued(item) {
+  const oss = ollama.isOllama(item.model);
+  const agent = item.model ? `claude:${oss ? ollama.nameOf(item.model) : item.model}` : 'claude';
   const args = [META_BIN, 'run', item.task, '-a', agent, '--json', ...(item.yolo ? ['--yolo'] : [])];
-  queueProc = spawn('node', args, { cwd: item.project, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+  const env = oss ? { ...cleanEnv(), ...ollama.env(item.model) } : cleanEnv();
+  queueProc = spawn('node', args, { cwd: item.project, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let buf = '';
   let err = '';
   queueProc.stdout.on('data', (d) => {
@@ -451,12 +468,16 @@ function nextQueued() {
 }
 
 ipcMain.handle('queue:list', () => queueItems());
+ipcMain.handle('ollama:models', async () => {
+  try { await ollama.ensureRunning(); } catch { /* listModels reports it isn't running */ }
+  return ollama.listModels();
+});
 ipcMain.handle('queue:add', (_e, { task, model = '', yolo = false }) => {
   if (!state.project) throw new Error('open a folder first');
   if (!String(task || '').trim()) throw new Error('write a task first');
   try { execFileSync('git', ['rev-parse', 'HEAD'], { cwd: state.project, stdio: 'ignore' }); }
   catch { throw new Error('the queue needs a git repository with at least one commit'); }
-  queueItems().push({ id: crypto.randomUUID(), project: state.project, task: String(task).trim(), model, yolo: !!yolo, status: 'pending', createdAt: Date.now() });
+  queueItems().push({ id: crypto.randomUUID(), project: state.project, task: String(task).trim(), model: /^[\w.:-]*$/.test(model) ? model : '', yolo: !!yolo, status: 'pending', createdAt: Date.now() });
   saveState();
   sendQueue();
   return queueItems();
@@ -471,7 +492,7 @@ ipcMain.handle('queue:remove', (_e, id) => {
 });
 ipcMain.handle('queue:start', () => { queueStopping = false; nextQueued(); return true; });
 ipcMain.handle('queue:stop', () => {
-  if (queueProc) { queueStopping = true; queueProc.kill(); }
+  if (queueProc?.kill) { queueStopping = true; queueProc.kill(); }
   return true;
 });
 ipcMain.handle('queue:diff', (_e, id) => {
@@ -735,7 +756,10 @@ function spawnSession(s, cols, rows, prompt) {
     if (!claudeExe) throw new Error('Claude Code isn\'t installed or isn\'t on PATH. Install it from claude.com/claude-code, then try again.');
     file = claudeExe;
     args = ['--settings', HOOKS_FILE(), '--name', s.name];
-    if (s.model && /^[\w.:-]+$/.test(s.model)) args.push('--model', s.model); // this session only
+    if (ollama.isOllama(s.model)) {
+      Object.assign(env, ollama.env(s.model)); // open-source model via Ollama; Claude Code is still the agent
+      args.push('--model', ollama.nameOf(s.model));
+    } else if (s.model && /^[\w.:-]+$/.test(s.model)) args.push('--model', s.model); // this session only
     args.push(...(transcriptExists(s.claudeId) ? ['--resume', s.claudeId] : ['--session-id', s.claudeId]));
     for (const hook of claudeArgHooks) { try { args.push(...hook(s)); } catch { /* a module's problem must not block the session */ } }
     if (prompt) args.push(prompt);
@@ -768,8 +792,9 @@ function spawnSession(s, cols, rows, prompt) {
   return l;
 }
 
-ipcMain.handle('session:create', (_e, { kind = 'claude', name, prompt, model = '', cols = 120, rows = 32 } = {}) => {
+ipcMain.handle('session:create', async (_e, { kind = 'claude', name, prompt, model = '', cols = 120, rows = 32 } = {}) => {
   if (!state.project) throw new Error('open a folder first');
+  if (kind === 'claude' && ollama.isOllama(model)) await ollama.ensureRunning();
   const count = state.sessions.filter((x) => x.project === state.project && x.kind === kind).length;
   const s = {
     id: crypto.randomUUID(),
@@ -787,9 +812,10 @@ ipcMain.handle('session:create', (_e, { kind = 'claude', name, prompt, model = '
   return publicSession(s);
 });
 
-ipcMain.handle('session:attach', (_e, id, cols, rows) => {
+ipcMain.handle('session:attach', async (_e, id, cols, rows) => {
   const s = state.sessions.find((x) => x.id === id);
   if (!s) throw new Error('no such session');
+  if (!live.get(id) && ollama.isOllama(s.model)) await ollama.ensureRunning();
   let l = live.get(id);
   if (!l) { s.asleep = false; l = spawnSession(s, cols, rows); } // paused tab: resume it now (idle tabs cost no RAM)
   else try { l.proc.resize(cols, rows); } catch { /* exited */ }
