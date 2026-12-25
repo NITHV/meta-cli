@@ -18,42 +18,49 @@ export function init(ctx) {
   // ------------------------------------------------------------ phone access + share links
 
   async function openPhone() {
-    const info = await api.phone();
-    ctx.openPanel('phone', 'Phone access', info.on ? `on · port ${info.port}` : 'off');
-    renderPhone(info);
+    ctx.openPanel('phone', 'Phone', '');
+    renderPhone(await api.phone());
   }
-  function renderPhone(info) {
-    const toggle = el('button', { className: info.on ? 'ghost' : 'primary', textContent: info.on ? 'Turn off' : 'Turn on phone access' });
-    toggle.onclick = async () => {
-      try { const next = await api.setPhone(!info.on); renderPhone(next); $('#readerMeta').textContent = next.on ? `on · port ${next.port}` : 'off'; } catch (e) { toast(e.message); }
+  function qrSvg({ size, d }, label) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const g = document.createElementNS(ns, 'svg');
+    g.setAttribute('viewBox', `-3 -3 ${size + 6} ${size + 6}`); // the quiet zone scanners need
+    g.setAttribute('role', 'img');
+    g.setAttribute('aria-label', label);
+    g.setAttribute('shape-rendering', 'crispEdges');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    g.append(p);
+    return el('div', { className: 'qr' }, g);
+  }
+  function renderPhone(info, shareUrl = '') {
+    const act = (label, fn, cls = 'ghost small') => {
+      const b = el('button', { className: cls, textContent: label });
+      b.onclick = async () => { try { await fn(); } catch (e) { toast(e.message); } };
+      return b;
     };
-    const rows = [
-      el('p', { className: 'note', textContent: 'Watch your sessions and answer "needs you" prompts from your phone, on the same Wi-Fi. Off by default. The link contains a secret key: anyone with it can type into your sessions, so only open it on your own phone.' }),
-      el('div', { className: 'git-actions' }, toggle),
-    ];
-    if (info.on) {
-      for (const url of info.urls) {
-        const copy = el('button', { className: 'ghost small', textContent: 'Copy' });
-        copy.onclick = () => { api.clipboardWrite(url); toast('Copied. Paste it into your phone (e.g. via a note or chat to yourself).'); };
-        rows.push(el('div', { className: 'grow-row' }, el('span', { className: 'gp mono', textContent: url }), copy));
-      }
-      if (!info.urls.length) rows.push(el('p', { className: 'note', textContent: 'No Wi-Fi/LAN address found.' }));
-      const s = S.sessions.get(S.active);
-      const share = el('button', { className: 'ghost small', textContent: s ? `Make a read-only link for "${s.info.name}"` : 'Pick a tab to share it' , disabled: !s });
-      share.onclick = async () => {
-        try {
-          const urls = await api.share(s.info.id);
-          api.clipboardWrite(urls[0] || '');
-          toast('Read-only link copied. It works while phone access is on.');
-          rows.push(el('div', { className: 'grow-row' }, el('span', { className: 'gp mono', textContent: urls[0] })));
-          $('#phoneBody').replaceChildren(...rows);
-        } catch (e) { toast(e.message); }
-      };
-      const revoke = el('button', { className: 'ghost small danger', textContent: 'Revoke all share links' });
-      revoke.onclick = async () => { await api.revokeShares(); toast('Share links revoked'); };
-      rows.push(el('div', { className: 'ggroup-title', textContent: 'SHARE ONE SESSION (WATCH ONLY)' }), el('div', { className: 'git-actions' }, share, revoke));
+    const linkRow = (url) => el('div', { className: 'grow-row' }, el('span', { className: 'gp mono', textContent: url }), act('Copy', () => { api.clipboardWrite(url); toast('Link copied'); }));
+    if (!info.on) {
+      return $('#phoneBody').replaceChildren(
+        el('p', { className: 'lead', textContent: 'See every session from your phone, and answer the ones that need you.' }),
+        el('p', { className: 'note', textContent: 'Works on the same Wi-Fi as this PC. Windows may ask to allow Tando through the firewall the first time.' }),
+        el('div', { className: 'git-actions' }, act('Turn on phone access', async () => renderPhone(await api.setPhone(true)), 'primary')));
     }
-    $('#phoneBody').replaceChildren(...rows);
+    const s = S.sessions.get(S.active);
+    $('#phoneBody').replaceChildren(...[
+      info.urls.length ? qrSvg(info.qr[0], 'Code that opens Tando on your phone') : null,
+      el('p', { className: 'lead', textContent: info.urls.length ? 'Scan this with your phone\'s camera.' : 'This PC has no Wi-Fi or LAN address right now.' }),
+      el('p', { className: 'note', textContent: 'The code is a key: whoever has it can type into your sessions. The connection is not encrypted, so use it on a network you trust. It stays the same after a restart, so you can add the page to your home screen.' }),
+      ...info.urls.map(linkRow),
+      el('div', { className: 'git-actions' }, act('Make a new code', async () => {
+        if (await ctx.sure({ title: 'Make a new code?', body: 'Phones that use the current one lose access until they scan again.', ok: 'Make a new code' })) renderPhone(await api.newPhoneLink());
+      }), act('Turn off', async () => renderPhone(await api.setPhone(false)))),
+      el('div', { className: 'ggroup-title', textContent: 'Let someone watch one session' }),
+      el('p', { className: 'note', textContent: 'They see its terminal but can\'t type. Works while phone access is on.' }),
+      el('div', { className: 'git-actions' },
+        s ? act(`Make a link for ${s.info.name}`, async () => { const u = (await api.share(s.info.id))[0] || ''; api.clipboardWrite(u); toast('Watch-only link copied'); renderPhone(info, u); }) : el('span', { className: 'note', textContent: 'Open a session first.' }),
+        act('Turn off all watch links', async () => { await api.revokeShares(); toast('Watch links no longer work'); renderPhone(info); })),
+      shareUrl ? linkRow(shareUrl) : null].filter(Boolean));
   }
 
   // ------------------------------------------------------------ live preview
@@ -98,7 +105,7 @@ export function init(ctx) {
     if (!r && !running) { b.hidden = true; return; }
     b.hidden = false;
     b.className = 'ci ' + (running ? 'running' : r.ok ? 'ok' : 'fail');
-    b.textContent = running ? 'Tests running…' : r.ok ? `Tests ✓ ${(r.ms / 1000).toFixed(1)}s` : `Tests ✗ exit ${r.code}`;
+    b.textContent = running ? 'Tests running…' : r.ok ? `Tests passed in ${(r.ms / 1000).toFixed(1)}s` : 'Tests failed';
   }
   api.onWatchStatus(({ root }) => { if (root === S.project) renderTests(lastResult, true); });
   api.onWatchResult((r) => {
@@ -106,7 +113,7 @@ export function init(ctx) {
     const wasOk = lastResult?.ok;
     lastResult = r;
     renderTests(r);
-    if (!r.ok && wasOk !== false) toast('Tests failed. Click "Tests ✗" in the status bar to see why.');
+    if (!r.ok && wasOk !== false) toast('Tests failed. Click "Tests failed" in the footer to see why.');
   });
   $('#sbTests').onclick = () => {
     if (!lastResult) return;
@@ -163,7 +170,7 @@ export function init(ctx) {
     if ($('#boardView').hidden) return;
     const col = ([key, label]) => {
       const list = cards.filter((c) => c.col === key).sort((a, b) => b.at - a.at);
-      const box = el('div', { className: 'bcol' }, el('div', { className: 'ggroup-title', textContent: `${label.toUpperCase()} (${list.length})` }));
+      const box = el('div', { className: 'bcol' }, el('div', { className: 'ggroup-title', textContent: `${label} ${list.length || ''}` }));
       box.ondragover = (e) => { e.preventDefault(); box.classList.add('over'); };
       box.ondragleave = () => box.classList.remove('over');
       box.ondrop = (e) => {
@@ -214,6 +221,8 @@ export function init(ctx) {
   // ------------------------------------------------------------ hooks
 
   return {
+    showDoc,
+    openPhone,
     filesChanged,
     projectEntered() { lastResult = null; renderTests(null); api.watch().then((w) => { if (w.on) renderTests(null, true); }); },
     statusChanged() { if (!$('#boardView').hidden) renderBoard(); },
