@@ -19,6 +19,7 @@ const { tryGit, git, nul } = require('./lib/git');
 const { createBridge } = require('./lib/bridge');
 const { createSnapshots } = require('./lib/snapshots');
 const { createUsage, createLimits } = require('./lib/usage');
+const { atTrustPrompt } = require('./lib/requests');
 
 const APP_DIR = __dirname;
 let win = null;
@@ -105,7 +106,7 @@ const publicSession = (s) => {
   const l = live.get(s.id);
   return { id: s.id, project: s.project, name: s.name, kind: s.kind, claudeId: s.claudeId, model: s.model || '', createdAt: s.createdAt,
     meta: l?.meta || null, request: l ? bridge.request(s.id) : null, message: l?.message || '', since: l?.since || 0,
-    isolated: s.isolated ? { branch: s.isolated.branch } : null, asleep: !l && !!s.asleep,
+    isolated: s.isolated ? { branch: s.isolated.branch } : null, asleep: !l && !!s.asleep, remote: !!s.remote, keepAwake: !!s.keepAwake,
     running: !!l, status: l ? l.status : 'paused' };
 };
 
@@ -120,7 +121,7 @@ function cleanEnv() {
 // lib/bridge.js gives each Claude tab its own hooks and status line, and holds its permission
 // requests. Here: what those events mean for a tab's status, its name and the plan limits.
 
-const settings = () => ({ sleepMinutes: 30, sound: true, notify: true, fontSize: 13, autoName: true, trackShell: true, updateCheck: true, phoneAuto: false, ...(state.settings || {}) });
+const settings = () => ({ sleepMinutes: 30, sound: true, notify: true, fontSize: 13, autoName: true, trackShell: true, updateCheck: true, phoneAuto: false, keepRemote: true, ...(state.settings || {}) });
 
 const bridge = createBridge({
   userData: app.getPath('userData'),
@@ -135,6 +136,7 @@ const bridge = createBridge({
   shellBefore,
   shellAfter,
   onMeta,
+  onConversation,
   onLimits: (tab, l) => { if (!ollama.isOllama(state.sessions.find((s) => s.id === tab)?.model)) limits.update(l); },
   onError: logError,
 });
@@ -157,11 +159,37 @@ function onMeta(tab, m) {
   }
 }
 
+/** /clear starts a new conversation in the same tab. Follow it, or resuming the tab would bring back the old one. */
+function onConversation(tab, claudeId) {
+  const s = state.sessions.find((x) => x.id === tab);
+  if (!s || s.claudeId === claudeId || !/^[0-9a-f-]{36}$/i.test(claudeId)) return;
+  s.claudeId = claudeId;
+  saveState();
+  send('session:conversation', { id: tab, claudeId });
+}
+
+/** Keys sent to a session, from the window or the phone. */
+function typedInto(id, data) {
+  const l = live.get(id);
+  if (!l) return;
+  l.lastActive = Date.now();
+  l.proc.write(data);
+  bridge.typed(id, data);
+  if (l.atGate && /^([1-9]|\r|\x1b)$/.test(data)) { l.atGate = false; setStatus(id, 'idle'); } // asked again below if that didn't answer it
+}
+/** Claude's "trust this folder?" comes before any hook runs, so this one question is read off the screen. */
+function watchGate(id, l) {
+  if (l.status !== 'idle' || l.atGate || l.started || !atTrustPrompt(l.buffer)) return;
+  l.atGate = true;
+  setStatus(id, 'needs', { message: 'Asks if you trust this folder' });
+}
+
 const NOTIFY_GAP = 1500; // the same tab flipping quickly must not fire a burst of toasts
 function setStatus(id, status, { message = '', request = null } = {}) {
   const l = live.get(id);
   if (!l || (l.status === status && l.message === message && (l.requestId || null) === (request?.id || null))) return;
   const wasNeeding = l.status === 'needs';
+  if (status === 'working' || status === 'done') l.started = true; // hooks are running: past the trust question
   if (l.status !== status) l.since = Date.now();
   Object.assign(l, { status, message, requestId: request?.id || null });
   send('session:status', { id, status, message, request, since: l.since });
@@ -505,15 +533,18 @@ function spawnSession(s, cols, rows, prompt) {
     if (bus.listenerCount('pty')) bus.emit('pty', s.id, d); // phone / share viewers
     l.buffer += d;
     if (l.buffer.length > MAX_BUFFER) l.buffer = l.buffer.slice(-MAX_BUFFER);
+    if (s.kind === 'claude') watchGate(s.id, l);
     l.pending += d;
     // Batch output into ~60 fps frames: far fewer IPC messages than one per chunk.
     l.timer ??= setTimeout(() => { send('pty:data', { id: s.id, data: l.pending }); l.pending = ''; l.timer = null; }, 16);
   });
   proc.onExit(({ exitCode }) => {
     if (l.timer) { clearTimeout(l.timer); send('pty:data', { id: s.id, data: l.pending }); }
-    if (live.get(s.id) === l) { live.delete(s.id); bridge.forget(s.id); }
+    const closed = live.get(s.id) !== l; // the tab itself is gone
+    if (!closed) { live.delete(s.id); bridge.forget(s.id); }
     send('pty:exit', { id: s.id, exitCode, asleep: !!s.asleep });
     send('session:status', { id: s.id, status: 'paused' });
+    if (!closed && !s.asleep) bus.emit('exit', { session: s, exitCode, cols: l.cols, rows: l.rows });
   });
   send('session:status', { id: s.id, status: 'idle' });
   bus.emit('start', s);
@@ -541,13 +572,20 @@ ipcMain.handle('session:create', async (_e, { kind = 'claude', name, prompt, mod
   return publicSession(s);
 });
 
-ipcMain.handle('session:attach', async (_e, id, cols, rows) => {
+/** Start a paused or sleeping session again, in the same conversation. Does nothing to one that runs. */
+async function wakeSession(id, cols = 120, rows = 32) {
   const s = state.sessions.find((x) => x.id === id);
   if (!s) throw new Error('no such session');
   if (!live.get(id) && ollama.isOllama(s.model)) await ollama.ensureRunning();
-  let l = live.get(id);
-  if (!l) { s.asleep = false; l = spawnSession(s, cols, rows); } // paused tab: resume it now (idle tabs cost no RAM)
-  else try { l.proc.resize(cols, rows); } catch { /* exited */ }
+  if (live.get(id)) return live.get(id);
+  s.asleep = false;
+  return spawnSession(s, cols, rows);
+}
+
+ipcMain.handle('session:attach', async (_e, id, cols, rows) => {
+  const running = live.has(id);
+  const l = await wakeSession(id, cols, rows); // paused tab: resume it now (idle tabs cost no RAM)
+  if (running) try { l.proc.resize(cols, rows); } catch { /* exited */ }
   // The buffer already contains any output still waiting to be flushed: drop it so it isn't shown twice.
   if (l.timer) { clearTimeout(l.timer); l.timer = null; }
   l.pending = '';
@@ -555,11 +593,7 @@ ipcMain.handle('session:attach', async (_e, id, cols, rows) => {
 });
 
 ipcMain.on('session:write', (_e, id, data) => {
-  const l = live.get(id);
-  if (!l) return;
-  l.lastActive = Date.now();
-  l.proc.write(data);
-  bridge.typed(id, data);
+  typedInto(id, data);
 });
 ipcMain.on('session:resize', (_e, id, cols, rows) => {
   const l = live.get(id);
@@ -833,6 +867,7 @@ app.whenReady().then(async () => {
 const featureCtx = {
   get state() { return state; }, // loadState() replaces the object later, so read it live
   ipcMain, app, shell, clipboard, dialog, Notification, saveState, send, live, spawnSession, publicSession,
+  wakeSession, typedInto, phoneSeen: 0,
   inProject, inProjectOf, cleanEnv, workDir, getWin: () => win, appDir: APP_DIR, transcriptFile, conversationTail,
   renderMarkdown, bus, claudeArgHooks, setProject, whichClaude: () => (claudeExe ??= whichClaude()),
   IGNORE, bridge, settings, files: () => fileSet, limits: () => limits.view(), noteEdit: (rel) => editedHere.set(rel, Date.now()),
@@ -842,6 +877,7 @@ require('./lib/workspace').init(featureCtx);
 require('./lib/content').init(featureCtx);
 require('./lib/devtools').init(featureCtx);
 require('./lib/remote').init(featureCtx);
+require('./lib/keepalive').init(featureCtx);
 
 app.on('second-instance', (_e, argv) => {
   if (!win) return;

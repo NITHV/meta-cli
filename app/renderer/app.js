@@ -58,6 +58,17 @@ function toast(msg, action) {
   toastTimer = setTimeout(() => (t.hidden = true), action ? 8000 : Math.max(3000, String(msg).length * 50));
 }
 
+/** Tell a screen reader which row of a picker is highlighted: the keyboard stays in the text box. */
+function markList(list, input) {
+  let on = '';
+  for (const [i, r] of [...list.querySelectorAll('button.qrow')].entries()) {
+    const sel = r.classList.contains('sel');
+    Object.assign(r, { id: `${list.id}-${i}`, role: 'option', ariaSelected: String(sel), tabIndex: -1 });
+    if (sel) on = r.id;
+  }
+  if (on) input.setAttribute('aria-activedescendant', on); else input.removeAttribute('aria-activedescendant');
+}
+
 /** Ask before something that can't be taken back. Resolves true or false. */
 function sure({ title, body = '', ok = 'OK', danger = false }) {
   return new Promise((resolve) => {
@@ -147,6 +158,9 @@ async function attach(s) {
   if (s.attached) return;
   if (s.attaching) return s.attaching;
   s.attaching = (async () => {
+    s.wake?.dispose(); // started again by itself, not by a key
+    s.wake = null;
+    if (s.ended) { s.term.reset(); s.ended = false; }
     if (!s.term.element) s.term.open(s.el);
     try { s.fit.fit(); } catch { /* not visible yet */ }
     const { buffer, ...now } = await api.attach(s.info.id, s.term.cols, s.term.rows);
@@ -154,9 +168,12 @@ async function attach(s) {
     s.attached = true;
     s.info.running = true;
     Object.assign(s.info, now); // status, message, request, meta, since
-    s.term.onData((d) => api.write(s.info.id, d));
-    s.term.onResize(({ cols, rows }) => api.resize(s.info.id, cols, rows));
-    new ResizeObserver(() => { if (!s.el.hidden) try { s.fit.fit(); } catch { /* ignore */ } }).observe(s.el);
+    if (!s.wired) { // once per terminal: a tab that slept attaches again
+      s.wired = true;
+      s.term.onData((d) => { if (s.attached) api.write(s.info.id, d); });
+      s.term.onResize(({ cols, rows }) => api.resize(s.info.id, cols, rows));
+      new ResizeObserver(() => { if (!s.el.hidden) try { s.fit.fit(); } catch { /* ignore */ } }).observe(s.el);
+    }
     renderSessions();
   })();
   try { await s.attaching; } catch (e) { toast(e.message); } finally { s.attaching = null; }
@@ -256,14 +273,15 @@ function startRename(s, tabEl) {
 
 // Status icon tiles (static SVG strings, never user text).
 const ICON = {
-  needs: '<path d="M12 7v6M12 17v.5"/>',
-  working: '<path d="M8 9l3 3-3 3M13 15h4"/>',
+  needs: '<path d="M12 5v8.5M12 18.5v.5"/>',
+  working: '<path d="M5.5 7l5 5-5 5M13 17h6"/>',
   done: '<path d="M6 12l4 4 8-8"/>',
-  idle: '<circle cx="12" cy="12" r="4.5"/>',
-  paused: '<path d="M10 8v8M14 8v8"/>',
-  shell: '<path d="M6 9l3 3-3 3M12 15h6"/>',
+  idle: '<circle cx="12" cy="12" r="5.5"/>',
+  paused: '<path d="M9 7v10M15 7v10"/>',
+  shell: '<path d="M5.5 7l5 5-5 5M13 17h6"/>',
   branch: '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7c0 6-12 4-12 10"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
@@ -289,6 +307,10 @@ const modelOf = (s) => (s.info.model.startsWith?.('ollama:') ? modelLabel(s.info
 /** Rows are rebuilt on every update; don't pull a field out from under someone typing in it. */
 const typingIn = (sel) => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !!document.activeElement.closest(sel);
 
+/** Why a running session is never put to sleep: 'remote', 'marked' or ''. */
+const held = (s) => (!s.info.running ? '' : s.info.remote && keepRemote ? 'remote' : s.info.keepAwake ? 'marked' : '');
+let keepRemote = true;
+
 function renderHead() {
   const s = S.sessions.get(S.active);
   const head = $('#sessHead');
@@ -306,6 +328,7 @@ function renderHead() {
     s.info.kind === 'claude' ? el('span', { className: 'chip', textContent: modelOf(s) || 'Default model', title: s.info.meta?.modelId || s.info.model || '' }) : el('span', { className: 'chip', textContent: 'PowerShell' }),
     s.info.isolated ? el('span', { className: 'chip br', title: 'Runs on its own branch and worktree', innerHTML: svg('branch') }, s.info.isolated.branch) : null,
     ctxUsed != null ? el('span', { className: 'chip ctx' + (ctxUsed >= 80 ? ' high' : ''), title: `${ctxUsed}% of the context window is used.${ctxUsed >= 80 ? ' Claude compacts the conversation when it fills up; /compact does it now.' : ''}` }, `${Math.round(ctxUsed)}% context`) : null,
+    held(s) ? el('span', { className: 'chip awake', title: held(s) === 'remote' ? 'Remote Control is on, so this session doesn\'t go to sleep and the PC stays awake. Closing the lid still puts it to sleep.' : 'You marked this session: it doesn\'t go to sleep, and the PC stays awake while it is open.', innerHTML: svg('phone') }, el('span', { className: 't', textContent: held(s) === 'remote' ? 'Remote control' : 'Kept awake' })) : null,
     el('span', { className: 'st ' + st, textContent: st === 'needs' ? Q.headText(s) : STATUS_LABEL[st] }),
     close].filter(Boolean));
   head.oncontextmenu = (e) => { e.preventDefault(); tabMenu(s, e.clientX, e.clientY, nm); };
@@ -315,20 +338,16 @@ function renderInspector() {
   const s = S.sessions.get(S.active);
   const box = $('#inspInfo');
   if (!s) { box.replaceChildren(el('div', { className: 'empty-list', textContent: 'Pick a session to see its details.' })); return; }
-  const st = statusOf(s);
-  const tok = S.tokens?.bySession?.[s.info.claudeId];
-  const pipColor = { needs: 'var(--needs)', working: 'var(--working)', done: 'var(--done)' }[st] || 'var(--idle)';
+  // The header above the terminal already has the status, project, model and context.
   const branch = s.info.isolated?.branch || G.branch();
   const rows = [
-    ['Status', el('span', { className: 'v' }, el('span', { className: 'pip', style: `background:${pipColor}` }), st === 'needs' ? 'Needs you' : STATUS_LABEL[st].replace(/^./, (c) => c.toUpperCase()))],
-    ['Project', base(s.info.project)],
-    ['Kind', s.info.kind === 'claude' ? 'Claude Code' : 'PowerShell'],
-    s.info.kind === 'claude' ? ['Model', (modelOf(s) || 'Default') + (s.info.model.startsWith('ollama:') ? ' via Ollama' : '')] : null,
-    s.info.meta?.context != null ? ['Context used', `${Math.round(s.info.meta.context)}%${s.info.meta.contextSize ? ` of ${fmt(s.info.meta.contextSize)}` : ''}`] : null,
+    ['Folder', s.info.project.length > 30 ? '…\\' + s.info.project.split(/[\\/]/).slice(-2).join('\\') : s.info.project, s.info.project],
     branch ? ['Branch', branch + (s.info.isolated ? ' (own worktree)' : '')] : null,
-    tok ? ['Tokens', fmt(tok.total)] : null,
+    s.info.createdAt ? ['Started', clock(s.info.createdAt)] : null,
+    s.info.meta?.contextSize ? ['Context window', `${fmt(s.info.meta.contextSize)} tokens`] : null,
+    s.info.model.startsWith?.('ollama:') ? ['Runs on', 'Ollama'] : null,
   ].filter(Boolean);
-  box.replaceChildren(...rows.map(([k, v]) => el('div', { className: 'irow' }, el('span', { className: 'k', textContent: k }), typeof v === 'string' ? el('span', { className: 'v', textContent: v, title: v }) : v)));
+  box.replaceChildren(...rows.map(([k, v, title = v]) => el('div', { className: 'irow' }, el('span', { className: 'k', textContent: k }), el('span', { className: 'v', textContent: v, title }))));
 }
 
 function nextNeeding() {
@@ -357,9 +376,10 @@ function renderSessions() {
       ...items.map((s) => {
         const st = statusOf(s);
         const idx = list.indexOf(s);
-        const sub = [multi && base(s.info.project), s.info.isolated && 'own branch', Q.rowText(s)].filter(Boolean).join(' · ');
+        const sub = [multi && base(s.info.project), s.info.isolated && 'own branch', held(s) === 'remote' && 'remote control', held(s) === 'marked' && 'kept awake', Q.rowText(s)].filter(Boolean).join(' · ');
         const r = el('button', {
           className: `srow ${st}` + (s.info.id === S.active ? ' on' : ''),
+          ariaCurrent: String(s.info.id === S.active),
           title: `${s.info.name} · ${base(s.info.project)} · ${rowMeta(s)}${idx >= 0 && idx < 9 ? ` · Ctrl+${idx + 1}` : ''}`,
         },
         tile(s),
@@ -481,6 +501,22 @@ function startOnFile(f) {
 
 // =============================================================== reader
 
+let mermaidReady = null;
+/** 5 MB of diagram code, fetched when a file first has a diagram. */
+function loadMermaid() {
+  mermaidReady ??= loadMonaco().then(() => new Promise((resolve, reject) => {
+    // Monaco's loader leaves define.amd behind, and parts of Mermaid would register there instead.
+    const { amd } = window.define;
+    delete window.define.amd;
+    const s = el('script', { src: '../node_modules/mermaid/dist/mermaid.min.js' });
+    const done = (fn) => () => { window.define.amd = amd; fn(); };
+    s.onload = done(resolve);
+    s.onerror = done(() => { mermaidReady = null; reject(new Error('Couldn\'t load the diagram viewer')); });
+    document.head.append(s);
+  }));
+  return mermaidReady;
+}
+
 let monacoReady = null;
 let codeEditor = null;
 
@@ -558,6 +594,7 @@ function showReader(show) {
   $('#reader').hidden = !show;
   $('#resizer').hidden = !show;
   document.body.classList.toggle('reading', !!show);
+  syncInspector();
   if (!show) { S.open = null; renderTree(); }
   const s = S.sessions.get(S.active);
   requestAnimationFrame(() => { try { s?.fit.fit(); } catch { /* ignore */ } });
@@ -624,6 +661,9 @@ async function renderMarkdown(data, keepScroll, preview = false) {
   }
   const blocks = [...view.querySelectorAll('.mermaid-src')];
   if (blocks.length) {
+    try { await loadMermaid(); } catch (e) { toast(e.message); }
+  }
+  if (blocks.length && window.mermaid) {
     // Diagram colors come from the live theme tokens, so light and high contrast match the reader.
     const tok = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
     window.mermaid.initialize({
@@ -761,6 +801,7 @@ function renderQueue() {
   const ready = mine.filter((q) => q.status === 'done').length;
   $('#queueSummary').textContent = [running && '1 running', pending && `${pending} waiting`, ready && `${ready} to review`].concat(queueStart && pending ? `starts ${clock(queueStart)}` : []).filter(Boolean).join(' · ') || 'Empty';
   $('#queueState').textContent = running ? 'Running…' : queueStart ? `Starts ${clock(queueStart)}. Keep Tando open.` : pending ? `${pending} waiting` : 'Nothing waiting';
+  $('#queueBar').hidden = !mine.length && !queueStart;
   $('#queueLater').hidden = !!running;
   $('#queueLater').disabled = !pending && !queueStart;
   $('#queueLater').textContent = queueStart ? 'Don\'t start by itself' : 'Start later…';
@@ -804,7 +845,6 @@ function renderQueue() {
       q.status === 'done' && !q.files?.length ? el('div', { className: 'qmeta', textContent: 'No file changes.' }) : null,
       actions);
   }));
-  if (!mine.length) $('#queueList').append(el('p', { className: 'note', textContent: 'Nothing queued. Add tasks above, then run them now, at a set time, or when your usage limit resets.' }));
 }
 
 function queueLater(e) {
@@ -949,6 +989,7 @@ function renderSnipList() {
     return r;
   }));
   if (!snipItems.length) $('#snipList').append(el('div', { className: 'qrow muted', textContent: 'No snippets match' }));
+  markList($('#snipList'), $('#snipInput'));
 }
 
 function insertSnippet(x, sendNow) {
@@ -985,7 +1026,8 @@ function tabMenu(s, x, y, tabEl) {
   showMenu(x, y, [
     ['Rename', () => startRename(s, tabEl)],
     ['Notes', () => { activate(s.info.id); C.openNotes(); }],
-    s.info.kind === 'claude' ? ['Continue in a new tab', () => handoff(s)] : null,
+    s.info.kind === 'claude' ? ['Continue in a new tab', () => handoff(s)] : undefined,
+    s.info.kind === 'claude' ? ['Keep awake', () => keepAwake(s), !!s.info.keepAwake] : undefined,
     iso ? null : undefined,
     iso ? ['Apply branch to working tree', () => F.isolatedAction(s, 'apply')] : null,
     iso ? ['Open a pull request', () => F.isolatedAction(s, 'pr')] : null,
@@ -993,6 +1035,14 @@ function tabMenu(s, x, y, tabEl) {
     null,
     ['Close', () => closeSession(s.info.id), 'Ctrl Shift W'],
   ].filter((it) => it !== undefined).filter((it, i, a) => it !== null || (i > 0 && a[i - 1] !== null)));
+}
+
+/** Never put this session to sleep, and keep the PC awake while it is open. */
+async function keepAwake(s) {
+  try {
+    const on = await api.keepAwake(s.info.id, !s.info.keepAwake);
+    toast(on ? `${s.info.name} stays awake, and so does this PC. Closing the lid still puts it to sleep.` : `${s.info.name} can go to sleep again`);
+  } catch (e) { toast(e.message); }
 }
 
 async function handoff(s) {
@@ -1101,6 +1151,7 @@ function renderModelQuick(q) {
   }));
   if (modelChoices.note) $('#quickList').append(el('div', { className: 'qrow muted', textContent: modelChoices.note }));
   $('#quickList').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  markList($('#quickList'), $('#quickInput'));
 }
 
 function renderQuick() {
@@ -1125,6 +1176,7 @@ function renderQuick() {
   }));
   if (!quickItems.length) $('#quickList').append(el('div', { className: 'qrow muted', textContent: 'No matching files' }));
   $('#quickList').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  markList($('#quickList'), $('#quickInput'));
 }
 
 function pickQuick(p, alt) {
@@ -1140,12 +1192,19 @@ function pickQuick(p, alt) {
 
 // =============================================================== menus
 
+let menuFrom = null; // what had the keyboard before the menu
+/** items: [label, run, key?], { head } for a section title, or null for a line.
+ *  key is a shortcut, or true/false for a choice that is on or off. */
 function showMenu(x, y, items) {
   const m = $('#menu');
+  if (m.hidden) menuFrom = document.activeElement;
   m.replaceChildren(...items.map((it) => {
     if (!it) return el('hr');
+    if (it.head) return el('div', { className: 'head', role: 'presentation', textContent: it.head });
     const [label, fn, key] = it;
-    const b = el('button', {}, el('span', { textContent: label }), key === '●' ? el('span', { className: 'k on', innerHTML: svg('check') }) : key ? el('span', { className: 'k', textContent: key }) : null);
+    const choice = typeof key === 'boolean';
+    const b = el('button', { role: choice ? 'menuitemcheckbox' : 'menuitem', tabIndex: -1 }, el('span', { textContent: label }), key === true ? el('span', { className: 'k on', innerHTML: svg('check') }) : key ? el('kbd', { textContent: key }) : null);
+    if (choice) b.ariaChecked = String(key);
     b.onclick = () => { hideMenu(); fn(); };
     return b;
   }));
@@ -1160,7 +1219,7 @@ function hideMenu() { $('#menu').hidden = true; }
 function projectMenu() {
   const r = $('#projectBtn').getBoundingClientRect();
   showMenu(r.left, r.bottom + 4, [
-    ...S.recent.slice(0, 8).map((p) => [base(p), () => enterProject(p), p === S.project ? '●' : '']),
+    ...S.recent.slice(0, 8).map((p) => [base(p), () => enterProject(p), p === S.project]),
     null,
     ['Open folder…', pickFolder, ''],
   ]);
@@ -1169,16 +1228,17 @@ function projectMenu() {
 function newMenu() {
   const r = $('#newMenuBtn').getBoundingClientRect();
   const cur = store.get('meta.model', '');
-  const pick = (m) => () => { store.set('meta.model', m); toast(`New Claude tabs use ${modelLabel(m) || "Claude's default model"}`); };
+  const pick = (m) => () => { store.set('meta.model', m); toast(`New sessions use ${modelLabel(m) || "Claude's default model"}`); };
   showMenu(r.left, r.bottom + 4, [
     ['New Claude session', () => newSession('claude'), 'Ctrl T'],
     ['New isolated session (own branch)', () => F.newIsolated(), ''],
     ['Start Claude on a file…', () => openQuick('start'), ''],
     ['New PowerShell', () => newSession('shell'), 'Ctrl Shift T'],
     null,
-    ...[['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]
-      .map(([m, label]) => [`New tabs: ${label}`, pick(m), cur === m ? '●' : '']),
-    [cur.startsWith('ollama:') ? `New tabs: ${modelLabel(cur)} (Ollama)…` : 'New tabs: open-source model…', openModelPicker, cur.startsWith('ollama:') ? '●' : ''],
+    { head: 'Model for new sessions' },
+    ...[['', 'Claude\'s default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]
+      .map(([m, label]) => [label, pick(m), cur === m]),
+    [cur.startsWith('ollama:') ? `${modelLabel(cur)}, on Ollama…` : 'Open-source, on Ollama…', openModelPicker, cur.startsWith('ollama:')],
   ]);
 }
 
@@ -1295,18 +1355,31 @@ function toggleSidebar() {
 }
 
 function setSideView(view) {
-  for (const b of $('#sideSeg').children) b.classList.toggle('on', b.dataset.view === view);
+  for (const b of $('#sideSeg').children) { b.classList.toggle('on', b.dataset.view === view); b.ariaSelected = String(b.dataset.view === view); }
   for (const v of document.querySelectorAll('#sidebar .side-view')) v.hidden = v.dataset.view !== view;
   store.set('meta.sideView', view);
   if ($('#sidebar').classList.contains('hidden')) { $('#sidebar').classList.remove('hidden'); refit(); }
   if (compact()) document.body.classList.toggle('side-overlay', view !== 'sessions' || !document.body.classList.contains('side-overlay'));
 }
 
-function toggleInspector() {
-  if (window.innerWidth <= 1280) document.body.classList.toggle('insp-on');
-  else document.body.classList.toggle('insp-off');
-  $('#inspToggle').classList.toggle('on', !document.body.classList.contains('insp-off'));
+async function toggleInspector() {
+  const show = !inspectorShown();
+  // An open file or panel takes the inspector's place, so make room for it first.
+  if (show && document.body.classList.contains('reading')) {
+    if (!await C.stopEdit()) return;
+    showReader(false);
+  }
+  if (window.innerWidth <= 1280) document.body.classList.toggle('insp-on', show);
+  else document.body.classList.toggle('insp-off', !show);
+  syncInspector();
   refit();
+}
+const inspectorShown = () => getComputedStyle($('#inspector')).display !== 'none';
+/** The button is lit only while the panel is really on screen: a narrow window or an open file hides it. */
+function syncInspector() {
+  const on = inspectorShown();
+  $('#inspToggle').classList.toggle('on', on);
+  $('#inspToggle').ariaPressed = String(on);
 }
 
 function renameActive() {
@@ -1316,6 +1389,16 @@ function renameActive() {
 }
 
 function onKey(e) {
+  if (e.key === 'Tab' && !e.ctrlKey) { // Tab stays inside an open dialog
+    const box = document.querySelector('.modal:not([hidden]) .quick-card');
+    if (box) {
+      const stops = [...box.querySelectorAll('input, textarea, select, button, a[href]')].filter((n) => n.tabIndex >= 0 && !n.disabled && n.offsetParent);
+      const i = stops.indexOf(document.activeElement);
+      e.preventDefault();
+      e.stopPropagation();
+      return stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
+    }
+  }
   if (!$('#askModal').hidden || !$('#broadcastModal').hidden) return; // a dialog has the keyboard
   if (F.pickerKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
   if (e.key === 'F11') { e.preventDefault(); return F.toggleFocus(); }
@@ -1337,7 +1420,13 @@ function onKey(e) {
     if (e.key === 'ArrowUp') { e.preventDefault(); snipSel = Math.max(snipSel - 1, 0); return renderSnipList(); }
     if (e.key === 'Enter') { e.preventDefault(); if (snipItems[snipSel]) insertSnippet(snipItems[snipSel], e.ctrlKey); return; }
   }
-  if (!$('#menu').hidden && e.key === 'Escape') return hideMenu();
+  if (!$('#menu').hidden) {
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); hideMenu(); return menuFrom?.focus(); }
+    const rows = [...$('#menu').querySelectorAll('button')];
+    const i = rows.indexOf(document.activeElement);
+    const to = { ArrowDown: (i + 1) % rows.length, ArrowUp: (i - 1 + rows.length) % rows.length, Home: 0, End: rows.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); e.stopPropagation(); return rows[to].focus(); }
+  }
   if (e.key === 'Escape' && !$('#findBar').hidden && document.activeElement !== $('#findInput')) T.closeFind(false);
   if (e.altKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !$('#diffView').hidden && !e.target.closest?.('.term')) { e.preventDefault(); return V.step(e.key === 'ArrowUp' ? -1 : 1); }
   if (!isAppShortcut(e)) return;
@@ -1394,6 +1483,8 @@ async function renderSetup() {
 
 function applySettings(v) {
   F.settingsChanged(v);
+  keepRemote = v.keepRemote !== false;
+  if (S.project) renderSessions();
   C.applyTheme(v.theme || 'dark');
   if (v.fontSize && v.fontSize !== T.size()) T.setSize(v.fontSize, false);
 }
@@ -1407,21 +1498,24 @@ async function boot() {
     S, api, $, el, toast, store, base,
     newSession, openQuick, openSearch, openGit: () => G.open(), openSnippetPicker, openSnippetManager, openTimeline, openQueue,
     toggleSidebar, pickFolder, enterProject, openFile, renameActive, handoff, closeSession, dropSession,
-    makeTerm, activate, estimateSize, projectSessions, openPanel, codeEditor: () => codeEditor, sure, goTo, tile, score, rowMeta,
-    extraCommands: () => [...G.commands(), ...C.commands(), ...D.commands(), ...X.commands(),
-      { label: 'Settings', key: 'Ctrl ,', run: () => P.open() },
-      { label: 'Find in terminal', key: 'Ctrl F', run: () => T.openFind() },
-      { label: 'Allow what the waiting session asks', key: 'Ctrl Shift Y', run: () => Q.shortcut(true) },
-      { label: 'Next session that needs you', key: 'Ctrl J', run: nextNeeding }],
+    makeTerm, activate, estimateSize, projectSessions, openPanel, codeEditor: () => codeEditor, sure, goTo, tile, score, rowMeta, markList, keepAwake,
+    extraCommands: () => {
+      const under = (group, list) => list.map((c) => ({ group, ...c }));
+      return [...under('Git', G.commands()), ...under('This session', C.commands()), ...under('Tools', D.commands()), ...under('Tools', X.commands()),
+        { group: 'View and settings', label: 'Settings', key: 'Ctrl ,', run: () => P.open() },
+        { group: 'This session', label: 'Find in terminal', key: 'Ctrl F', run: () => T.openFind() },
+        { group: 'Sessions', label: 'Allow what the waiting session asks', key: 'Ctrl Shift Y', run: () => Q.shortcut(true) },
+        { group: 'Sessions', label: 'Next session that needs you', key: 'Ctrl J', run: nextNeeding }];
+    },
   });
   C = initContent({
     S, api, $, el, toast, store, base, F,
     openFile, openPanel, openQuick, showReader, activate, projectSessions, renderMarkdown,
-    codeEditor: () => codeEditor, baseTermTheme: THEME, sure,
+    codeEditor: () => codeEditor, baseTermTheme: THEME, sure, loadMermaid,
   });
   D = initDevtools({ S, api, $, el, toast, F, C, sure, openPanel, openFile, renderTree, enterProject, newSession });
   X = initExtras({ S, api, $, el, toast, F, C, sure, base, openPanel, showReader, newSession, activate });
-  Q = initRequests({ S, api, $, el, toast, tile, fmtAgo, goTo, showDoc: X.showDoc });
+  Q = initRequests({ S, api, $, el, toast, tile, fmtAgo, goTo, openDiffs, showDoc: X.showDoc });
   V = initReview({ S, api, $, el, toast, store, base, svg, sure, goTo, loadMonaco, langFor, openDiffPane, showReader, monacoTheme: () => C.monacoTheme(), changed: () => { renderChanges(); renderTimeline(); } });
   G = initGit({ S, api, $, el, toast, svg, base, fmtAgo, F, openPanel, openDiffs, renderInspector, commit: (m) => D.commit(m) });
   T = initTerminal({ S, api, $, el, svg });
@@ -1433,7 +1527,8 @@ async function boot() {
   $('#emptyIsolated').onclick = () => F.newIsolated?.() ?? F.openPalette();
   $('#sideToggle').onclick = toggleSidebar;
   $('#inspToggle').onclick = toggleInspector;
-  $('#inspToggle').classList.add('on');
+  syncInspector();
+  window.addEventListener('resize', syncInspector);
   for (const b of $('#sideSeg').children) b.onclick = () => setSideView(b.dataset.view);
   setSideView(store.get('meta.sideView', 'sessions'));
   document.body.classList.remove('side-overlay');
@@ -1482,7 +1577,8 @@ async function boot() {
     s.term.write(asleep
       ? '\r\n\x1b[90m[asleep to save memory. Press a key or click the tab to wake it: the conversation resumes]\x1b[0m\r\n'
       : `\r\n\x1b[90m[session ended${exitCode ? ` (exit ${exitCode})` : ''}. Click the tab or press a key to resume]\x1b[0m\r\n`);
-    const once = s.term.onData(() => { once.dispose(); s.term.reset(); attach(s); });
+    s.ended = true;
+    s.wake = s.term.onData(() => attach(s));
     renderSessions();
   });
   api.onStatus(({ id, status, message, request, since }) => {
@@ -1490,7 +1586,12 @@ async function boot() {
     if (!s) return;
     const prev = s.info.status;
     Object.assign(s.info, { status, message: String(message || ''), request: request || null, since });
-    if (status !== 'paused') { s.info.running = true; s.info.asleep = false; }
+    if (status !== 'paused') {
+      s.info.running = true;
+      s.info.asleep = false;
+      if (s.ended && id === S.active) attach(s); // started again after a crash, or from your phone
+    }
+    if (status === 'needs' && prev !== 'needs') $('#live').textContent = `${s.info.name} needs you. ${s.info.request?.label || s.info.message}`;
     F.status(id, status, prev);
     X.statusChanged();
     if (status === 'done' && id === S.active) C.renderStats();
@@ -1498,6 +1599,8 @@ async function boot() {
   });
   api.onFocusSession(goTo);
   api.onMeta(({ id, meta }) => { const s = S.sessions.get(id); if (!s) return; s.info.meta = meta; if (id === S.active) { renderHead(); renderInspector(); } });
+  api.onAwake(({ id, ...now }) => { const s = S.sessions.get(id); if (s) { Object.assign(s.info, now); renderSessions(); } });
+  api.onConversation(({ id, claudeId }) => { const s = S.sessions.get(id); if (s) { s.info.claudeId = claudeId; renderTokens(); } });
   api.onRenamed(({ id, name }) => { const s = S.sessions.get(id); if (s) { s.info.name = name; renderSessions(); } });
   api.onLimits((l) => { S.limits = l; renderMeters(); });
   api.onUpdate((u) => {

@@ -204,6 +204,7 @@ export function init(ctx) {
         card.append(actions);
         box.append(card);
       }
+      if (!list.length) box.append(el('p', { className: 'note', textContent: { ideas: 'What you add above waits here until you start Claude on it.', doing: 'Cards you start Claude on move here.', done: 'Drag a card here when its work is finished.' }[key] }));
       return box;
     };
     $('#boardCols').replaceChildren(...COLS.map(col));

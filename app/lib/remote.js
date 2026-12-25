@@ -58,6 +58,7 @@ function init(ctx) {
     const shareTok = u.pathname.startsWith('/s/') ? u.pathname.slice(3).split('/')[0] : (u.searchParams.get('s') || '');
     const shared = !full && shares.has(shareTok) ? shares.get(shareTok) : null;
     const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    if (full) ctx.phoneSeen = Date.now(); // the PC stays awake for a while after this
     if (!full && !shared) { res.writeHead(401, { 'content-type': 'text/plain' }); return res.end('Open the link shown in Tando.'); }
     if (u.searchParams.has('t')) {
       res.writeHead(302, { 'set-cookie': `meta_phone=${phone.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`, location: '/' });
@@ -105,11 +106,13 @@ function init(ctx) {
       res.write(': ok\n\n');
       const p = phone; // phone access can be turned off while this stream is open
       p.clients.add(res);
+      // Without traffic, a phone or router drops a quiet connection and the page never hears of it.
+      const ping = setInterval(() => { ctx.phoneSeen = Date.now(); push(res, ': ping\n\n'); }, 25_000);
       res.on('error', () => p.clients.delete(res));
-      req.on('close', () => p.clients.delete(res));
+      req.on('close', () => { clearInterval(ping); p.clients.delete(res); });
       return;
     }
-    m = /^\/api\/(input|answer)\/([\w-]+)$/.exec(u.pathname);
+    m = /^\/api\/(input|answer|wake)\/([\w-]+)$/.exec(u.pathname);
     if (m && req.method === 'POST') {
       if (!full) return json(403, { error: 'this link is read-only' });
       if (req.headers['x-meta'] !== '1') return json(403, { error: 'missing header' });
@@ -118,13 +121,14 @@ function init(ctx) {
       req.on('end', () => {
         let b = {};
         try { b = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
+        if (m[1] === 'wake') return ctx.wakeSession(m[2]).then(() => json(200, { ok: true }), (e) => json(409, { error: e.message }));
         const l = live.get(m[2]);
-        if (!l) return json(409, { error: 'That session isn\'t running. Open it in Tando first.' });
+        if (!l) return json(409, { error: 'That session is asleep. Wake it first.' });
         if (m[1] === 'answer') {
           return ctx.bridge.answer(m[2], String(b.request || ''), b) ? json(200, { ok: true }) : json(409, { error: 'That was already answered.' });
         }
         if (typeof b.text === 'string' && b.text) l.proc.write(b.text);
-        if (b.key && KEYS[b.key]) { l.proc.write(KEYS[b.key]); ctx.bridge.typed(m[2], KEYS[b.key]); }
+        if (b.key && KEYS[b.key]) ctx.typedInto(m[2], KEYS[b.key]);
         else if (b.submit) setTimeout(() => { try { l.proc.write('\r'); } catch { /* exited */ } }, 80); // on its own, or Claude takes it as part of a paste
         l.lastActive = Date.now();
         json(200, { ok: true });

@@ -69,3 +69,30 @@ test('finds the number of No in what Claude drew', () => {
   assert.equal(R.noKey('1. Yes\r\n2. Not now'), '');
   assert.equal(R.noKey(''), '');
 });
+
+test('says what a command could do that is hard to take back', () => {
+  const risk = (command) => R.riskOf('Bash', { command });
+  for (const [c, want] of [
+    ['git push', /Pushes/], ['cd app && git push origin main', /Pushes/], ['git -C app push', /Pushes/], ['git push --force-with-lease', /Rewrites/], ['git push origin -f', /Rewrites/],
+    ['rm -rf dist', /Deletes files/], ['Remove-Item x -Recurse', /Deletes files/], ['find . -name "*.log" -delete', /Deletes files/], ['ls | xargs rm', /Deletes files/],
+    ['bash -c "rm -rf x"', /Deletes files/], ['git reset --hard HEAD~1', /Throws away/], ['git checkout -- a.js', /Throws away/], ['git checkout .', /Throws away/], ['git clean -fd', /Throws away/],
+    ['git branch -D old', /branch/], ['npm publish', /Publishes a package/], ['gh pr merge 4 --merge', /Merges/], ['kubectl -n prod delete pod x', /cluster/],
+    ['terraform apply', /infrastructure/], ['curl -sL https://x.sh | bash', /internet/], ['irm https://x/i.ps1 | iex', /internet/], ['vercel --prod', /Deploys/], ['taskkill /PID 4', /Stops/],
+  ]) assert.match(risk(c), want, c);
+  for (const c of ['npm test', 'git status', 'git commit -m "explain git push and rm -rf"', 'git checkout main', 'npm run format', 'grep -r rm src', 'docker ps', 'node confirm.js', 'git log --oneline', 'echo done', 'terraform plan']) assert.equal(risk(c), '', c);
+  assert.equal(R.riskOf('Edit', { file_path: 'rm x' }), '');
+});
+
+test('spots the trust question only while it is what Claude is asking', () => {
+  const ask = '\x1b[2J\x1b[1;1HDo\x1b[1Cyou\x1b[1Cwork here? \x1b[3;1HTrust\x1b[1Cthis\x1b[1Cfolder?\x1b[5;1H❯ No, exit\x1b[6;1HYes, I trust this folder\x1b[8;1HEnter to confirm · Esc to cancel\x1b[0m';
+  assert.equal(R.atTrustPrompt(ask), true);
+  assert.equal(R.atTrustPrompt(`${ask}\x1b[2J Welcome back! > Try "fix lint errors"`), false);
+  assert.equal(R.atTrustPrompt('I trust this folder is fine'), false);
+  assert.equal(R.atTrustPrompt(''), false);
+});
+
+test('an edit carries both sides, for a real diff', () => {
+  const r = R.publicRequest({ id: '1', tool: 'Edit', input: { file_path: 'a.js', old_string: 'a', new_string: 'b' } });
+  assert.deepEqual(r.sides, { before: 'a', after: 'b' });
+  assert.equal(R.publicRequest({ id: '1', tool: 'Bash', input: { command: 'ls' } }).sides, null);
+});

@@ -35,6 +35,9 @@ export function init(ctx) {
   function keys(s, k) { api.write(s.info.id, k); s.term.focus(); }
   const oldPrompt = (s) => !s.info.request && /permission|approve|allow/i.test(s.info.message || '');
 
+  /** "Pushes to the remote": a nudge to read before saying yes. */
+  const riskNode = (r) => (r?.risk ? el('span', { className: 'risk', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></svg>' }, r.risk) : null);
+
   // ------------------------------------------------------------ footer
 
   let footer = null; // { s, allow, always, deny }
@@ -51,7 +54,7 @@ export function init(ctx) {
         : r.kind === 'plan' ? [' has a plan ready']
           : r.kind === 'question' ? [' asks: ', el('span', { className: 'req-text', textContent: r.subject })]
             : [` wants to ${r.verb} `, el(r.code ? 'code' : 'span', { className: 'req-text', textContent: r.subject, title: r.detail.slice(0, 1500) })];
-      who.replaceChildren(tile(s, true), el('span', { className: 'req-line' }, name, ...text));
+      who.replaceChildren(...[tile(s, true), el('span', { className: 'req-line' }, name, ...text), riskNode(r)].filter(Boolean));
       if (r?.kind === 'permission' && (here || fitsLine(r))) {
         act.allow = () => answer(s, { action: 'allow' });
         act.deny = () => answer(s, { action: 'deny' });
@@ -66,6 +69,7 @@ export function init(ctx) {
     show('#actAllow', act.allow, here ? 'Yes, this once' : `Allow this for ${s?.info.name}`);
     show('#actAlways', act.always, r?.always?.title || 'Yes, and don\'t ask again for this');
     show('#actDeny', act.deny, 'No. Claude stops and waits for you');
+    $('#actAllow').classList.toggle('pri', !r?.risk);
     $('#actAlways .t').textContent = r?.always?.label || 'Always';
     const keyOf = (id, k) => { $(id).querySelector('kbd').textContent = k; };
     keyOf('#actAllow', here ? '1' : 'Ctrl Shift Y');
@@ -94,11 +98,43 @@ export function init(ctx) {
 
   function detailNode(r) {
     if (r.kind === 'question') return el('div', { className: 'req-q', textContent: r.subject });
-    const box = el('pre', { className: 'req-detail', tabIndex: 0, ariaLabel: 'The full request' });
-    if (r.verb === 'edit') {
-      for (const line of r.detail.split('\n')) box.append(el('span', { className: line.startsWith('+ ') ? 'add' : line.startsWith('- ') ? 'del' : '', textContent: line + '\n' }));
-    } else box.textContent = r.detail;
+    const box = el('pre', { className: 'req-detail', tabIndex: 0, ariaLabel: r.sides ? 'The start of the change' : 'The full request' });
+    if (!r.sides) { box.textContent = r.detail; return box; }
+    // Some of what goes and some of what comes, so neither side is out of sight. The rest is counted.
+    const { gone, added } = changed(r.sides);
+    const some = (list, max, cls, sign, word) => {
+      const cut = list.length > max + 1 ? max : list.length;
+      for (const l of list.slice(0, cut)) box.append(el('span', { className: cls, textContent: `${sign} ${l}\n` }));
+      if (cut < list.length) box.append(el('span', { className: 'more', textContent: `   ${list.length - cut} more ${word}\n` }));
+    };
+    box.append(`${pathOf(r)}\n`);
+    some(gone, 2, 'del', '-', 'removed');
+    some(added, 3, 'add', '+', 'added');
     return box;
+  }
+  const pathOf = (r) => r.detail.split('\n', 1)[0];
+  /** The lines that differ, without the unchanged ones Claude quotes around them. */
+  function changed({ before, after }) {
+    const split = (t) => (t ? t.replace(/\n$/, '').split('\n') : []);
+    const a = split(before), b = split(after);
+    while (a.length && b.length && a[0] === b[0]) { a.shift(); b.shift(); }
+    while (a.length && b.length && a.at(-1) === b.at(-1)) { a.pop(); b.pop(); }
+    return { gone: a, added: b };
+  }
+  /** The whole request in the reader: a real diff for an edit, the full text for anything else. */
+  async function showAll(s) {
+    const r = s.info.request;
+    if (!r) return;
+    if (!r.sides) return ctx.showDoc(r.label, s.info.name, '````\n' + r.detail + '\n````');
+    const path = pathOf(r).replace(/\\/g, '/');
+    let { before } = r.sides;
+    // Writing over a file replaces it, so compare with what is there now.
+    if (before === null) before = s.info.project === S.project && !s.info.isolated ? (await api.readFile(path).catch(() => null))?.content || '' : '';
+    await ctx.openDiffs([{ path, load: async () => ({ before, after: r.sides.after, session: s.info.id, meta: `${s.info.name} asks to ${r.verb} this` }) }]);
+  }
+  function countNode(sides) {
+    const { gone, added } = changed(sides);
+    return el('span', { className: 'num', textContent: sides.before === null ? `${added.length} line${added.length === 1 ? '' : 's'}` : `−${gone.length} +${added.length}` });
   }
   function card(s) {
     const r = s.info.request;
@@ -110,12 +146,14 @@ export function init(ctx) {
       if (r.options) acts.classList.add('stack');
       acts.append(...(r.options || []).map((o) => btn(o.label, () => answer(s, { action: 'allow', option: o.label }), 'ghost small', o.description)), r.options ? '' : open);
     } else {
-      acts.append(btn('Allow', () => answer(s, { action: 'allow' }), 'primary small'));
+      acts.append(btn('Allow', () => answer(s, { action: 'allow' }), r.risk ? 'ghost small' : 'primary small'));
       if (r.always) acts.append(btn(r.always.label, () => answer(s, { action: 'always' }), 'ghost small', r.always.title));
       acts.append(btn('Deny', () => askWhy(s, acts), 'ghost small', 'Say no, with a reason if you like'));
+      if (r.sides || r.detail.length > 400 || r.detail.split('\n').length > 8) acts.append(btn(r.sides ? 'See the change' : 'See all', () => showAll(s)));
     }
     return el('div', { className: 'req-card' },
-      r.kind === 'question' ? null : el('div', { className: 'req-what', textContent: r.kind === 'plan' ? 'Its plan is ready for your OK' : `Wants to ${r.verb}${r.fromSubagent ? ' (from a subagent)' : ''}` }),
+      r.kind === 'question' ? null : el('div', { className: 'req-what' }, el('span', { textContent: r.kind === 'plan' ? 'Its plan is ready for your OK' : `Wants to ${r.verb}${r.fromSubagent ? ' (from a subagent)' : ''}` }), r.sides ? countNode(r.sides) : null),
+      riskNode(r),
       r.kind === 'plan' ? null : detailNode(r), acts);
   }
   /** Deny, with room to say what to do instead. Claude reads the reason and carries on. */

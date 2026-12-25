@@ -7,6 +7,7 @@
 //   question / plan        the two other kinds of request
 //   limit                  ends the turn on a usage limit
 //   work                   stays busy until Esc
+//   crash                  dies in the middle of it, with an error code
 //   anything else          answers and stops
 'use strict';
 const fs = require('node:fs');
@@ -81,6 +82,7 @@ async function turn(text) {
   statusLine();
   say('\n');
   const command = text.trim().slice(4);
+  if (verb === 'crash') process.exit(3);
   const put = () => { fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true }); fs.writeFileSync(path.resolve(file), rest.join(' ').replace(/\\n/g, '\n') + '\n'); };
   let r = {};
   if (verb === 'run') {
