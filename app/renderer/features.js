@@ -38,6 +38,7 @@ export function init(ctx) {
     if (q && pick.fallback && !found.some((it) => it.label.toLowerCase() === q)) pick.items.push(pick.fallback($('#paletteInput').value));
     pick.sel = Math.min(pick.sel, Math.max(0, pick.items.length - 1));
     let group = '';
+    const heads = !q; // once you type, the best match comes first, whatever its group
     $('#paletteList').replaceChildren(...pick.items.flatMap((it, i) => {
       const b = el('button', { className: 'qrow' + (i === pick.sel ? ' sel' : '') },
         it.icon ? it.icon() : null,
@@ -45,12 +46,13 @@ export function init(ctx) {
         it.hint ? el('span', { className: 'qd', textContent: it.hint }) : null,
         it.key ? el('kbd', { textContent: it.key, style: 'margin-left:auto' }) : null);
       b.onclick = () => choose(it);
-      const head = it.group && it.group !== group ? el('div', { className: 'qgroup', textContent: it.group }) : null;
+      const head = heads && it.group && it.group !== group ? el('div', { className: 'qgroup', role: 'presentation', textContent: it.group }) : null;
       group = it.group || group;
       return [head, b].filter(Boolean);
     }));
     if (!pick.items.length) $('#paletteList').append(el('div', { className: 'qrow muted', textContent: 'Nothing matches' }));
     $('#paletteList').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+    ctx.markList($('#paletteList'), $('#paletteInput'));
   }
   function choose(it) { closePicker(); it.run(); }
   $('#paletteInput').oninput = () => { pick.sel = 0; renderPicker(); };
@@ -68,51 +70,57 @@ export function init(ctx) {
   function commands() {
     const s = S.sessions.get(S.active);
     const cmds = [
-      { label: 'New Claude session', key: 'Ctrl T', run: () => ctx.newSession('claude') },
-      { label: 'New isolated Claude session', hint: 'own git branch and worktree', run: newIsolated },
-      { label: 'New PowerShell', key: 'Ctrl Shift T', run: () => ctx.newSession('shell') },
-      { label: 'Start Claude on a file…', run: () => ctx.openQuick('start') },
-      { label: 'Open file…', key: 'Ctrl P', run: () => ctx.openQuick('open') },
-      { label: 'Search files and past chats', key: 'Ctrl Shift F', run: ctx.openSearch },
-      { label: 'Source control', key: 'Ctrl Shift G', run: ctx.openGit },
-      { label: 'Insert a prompt snippet', key: 'Ctrl Shift P', run: ctx.openSnippetPicker },
-      { label: 'Manage snippets', run: ctx.openSnippetManager },
-      { label: 'Timeline of this tab', run: ctx.openTimeline },
-      { label: 'Night queue', run: ctx.openQueue },
-      { label: 'Ports opened by your terminals', run: openPorts },
-      { label: 'Run a package.json script…', run: pickScript },
-      { label: 'Show or hide the sidebar', key: 'Ctrl B', run: () => ctx.toggleSidebar() },
-      { label: 'Focus mode (terminal only)', key: 'F11', run: toggleFocus },
-      { label: settings.sound ? 'Turn sound cues off' : 'Turn sound cues on', run: () => setSetting({ sound: !settings.sound }) },
-      { label: `Sleep idle tabs after… (now ${settings.sleepMinutes ? settings.sleepMinutes + ' min' : 'never'})`, run: pickSleep },
-      { label: 'Open folder…', run: ctx.pickFolder },
-      ...S.recent.filter((p) => p !== S.project).slice(0, 6).map((p) => ({ label: `Switch to ${ctx.base(p)}`, hint: p, run: () => ctx.enterProject(p) })),
+      { group: 'Sessions', label: 'New Claude session', key: 'Ctrl T', run: () => ctx.newSession('claude') },
+      { group: 'Sessions', label: 'New isolated Claude session', hint: 'own git branch and worktree', run: newIsolated },
+      { group: 'Sessions', label: 'New PowerShell', key: 'Ctrl Shift T', run: () => ctx.newSession('shell') },
+      { group: 'Sessions', label: 'Start Claude on a file…', run: () => ctx.openQuick('start') },
+      { group: 'Files and search', label: 'Open file…', key: 'Ctrl P', run: () => ctx.openQuick('open') },
+      { group: 'Files and search', label: 'Search files and past chats', key: 'Ctrl Shift F', run: ctx.openSearch },
+      { group: 'Git', label: 'Source control', key: 'Ctrl Shift G', run: ctx.openGit },
+      { group: 'Tools', label: 'Insert a prompt snippet', key: 'Ctrl Shift P', run: ctx.openSnippetPicker },
+      { group: 'Tools', label: 'Manage snippets', run: ctx.openSnippetManager },
+      { group: 'This session', label: 'Timeline of this tab', run: ctx.openTimeline },
+      { group: 'Tools', label: 'Night queue', run: ctx.openQueue },
+      { group: 'Tools', label: 'Ports opened by your terminals', run: openPorts },
+      { group: 'Tools', label: 'Run a package.json script…', run: pickScript },
+      { group: 'View and settings', label: 'Show or hide the sidebar', key: 'Ctrl B', run: () => ctx.toggleSidebar() },
+      { group: 'View and settings', label: 'Focus mode (terminal only)', key: 'F11', run: toggleFocus },
+      { group: 'View and settings', label: settings.sound ? 'Turn sound cues off' : 'Turn sound cues on', run: () => setSetting({ sound: !settings.sound }) },
+      { group: 'View and settings', label: `Sleep idle tabs after… (now ${settings.sleepMinutes ? settings.sleepMinutes + ' min' : 'never'})`, run: pickSleep },
+      { group: 'Projects', label: 'Open folder…', run: ctx.pickFolder },
+      ...S.recent.filter((p) => p !== S.project).slice(0, 6).map((p) => ({ group: 'Projects', label: `Switch to ${ctx.base(p)}`, hint: p, run: () => ctx.enterProject(p) })),
     ];
-    if (S.open?.path) cmds.push({ label: `Open ${ctx.base(S.open.path)} in VS Code`, run: () => openInCode(S.open.path) });
+    if (S.open?.path) cmds.push({ group: 'Files and search', label: `Open ${ctx.base(S.open.path)} in VS Code`, run: () => openInCode(S.open.path) });
     cmds.push(...(ctx.extraCommands?.() || []));
     if (s) {
-      cmds.push({ label: `Rename "${s.info.name}"`, run: () => ctx.renameActive() });
-      if (s.info.kind === 'claude') cmds.push({ label: 'Continue this tab in a new tab', run: () => ctx.handoff(s) });
-      if (s.info.isolated) {
-        cmds.push({ label: `Apply ${s.info.isolated.branch} to your working tree`, run: () => isolatedAction(s, 'apply') });
-        cmds.push({ label: `Open a pull request for ${s.info.isolated.branch}`, run: () => isolatedAction(s, 'pr') });
-        cmds.push({ label: `Discard ${s.info.isolated.branch}`, run: () => isolatedAction(s, 'discard') });
+      cmds.push({ group: 'This session', label: `Rename "${s.info.name}"`, run: () => ctx.renameActive() });
+      if (s.info.kind === 'claude') {
+        cmds.push({ group: 'This session', label: 'Continue this tab in a new tab', run: () => ctx.handoff(s) });
+        cmds.push({ group: 'This session', label: s.info.keepAwake ? 'Let this session go to sleep' : 'Keep this session awake', hint: 'never sleeps, and neither does the PC', run: () => ctx.keepAwake(s) });
       }
-      cmds.push({ label: `Close "${s.info.name}"`, key: 'Ctrl Shift W', run: () => ctx.closeSession(s.info.id) });
+      if (s.info.isolated) {
+        cmds.push({ group: 'This session', label: `Apply ${s.info.isolated.branch} to your working tree`, run: () => isolatedAction(s, 'apply') });
+        cmds.push({ group: 'This session', label: `Open a pull request for ${s.info.isolated.branch}`, run: () => isolatedAction(s, 'pr') });
+        cmds.push({ group: 'This session', label: `Discard ${s.info.isolated.branch}`, run: () => isolatedAction(s, 'discard') });
+      }
+      cmds.push({ group: 'This session', label: `Close "${s.info.name}"`, key: 'Ctrl Shift W', run: () => ctx.closeSession(s.info.id) });
     }
     return cmds;
   }
-  /** Ctrl+K: sessions first, then commands (the ones you use most recently on top), then files as you type. */
+  const GROUPS = ['Sessions', 'This session', 'Files and search', 'Git', 'Tools', 'View and settings', 'Projects'];
+  /** Ctrl+K: open sessions, the commands you used last, then the rest by what they are about. Files join as you type. */
   function openPalette() {
     const used = store.get('meta.recentCommands', []);
-    const at = (c) => { const i = used.indexOf(c.label); return i < 0 ? 99 : i; };
-    const remember = (c) => ({ ...c, group: 'Commands', run: () => { store.set('meta.recentCommands', [c.label, ...used.filter((x) => x !== c.label)].slice(0, 8)); c.run(); } });
+    const remember = (c) => ({ ...c, run: () => { store.set('meta.recentCommands', [c.label, ...used.filter((x) => x !== c.label)].slice(0, 8)); c.run(); } });
     const sessions = [...S.sessions.values()].filter((s) => s.info.id !== S.active)
       .sort((a, b) => (b.info.status === 'needs') - (a.info.status === 'needs'))
-      .map((s) => ({ group: 'Sessions', label: s.info.name, hint: `${ctx.base(s.info.project)} · ${s.info.request?.label || s.info.status || 'paused'}`, icon: () => ctx.tile(s, true), run: () => ctx.goTo(s.info.id) }));
+      .map((s) => ({ group: 'Go to', label: s.info.name, hint: `${ctx.base(s.info.project)} · ${s.info.request?.label || s.info.status || 'paused'}`, icon: () => ctx.tile(s, true), run: () => ctx.goTo(s.info.id) }));
+    const all = commands().map(remember);
+    const recent = used.map((l) => all.find((c) => c.label === l)).filter(Boolean).slice(0, 5);
+    const rest = GROUPS.flatMap((g) => all.filter((c) => (c.group || 'Tools') === g && !recent.includes(c)));
     openPicker({
       placeholder: 'Search sessions, files and commands',
-      items: [...sessions, ...commands().map((c, i) => ({ c, i })).sort((a, b) => at(a.c) - at(b.c) || a.i - b.i).map((x) => remember(x.c))],
+      items: [...sessions, ...recent.map((c) => ({ ...c, group: 'Recent' })), ...rest],
       more: (q) => S.files.map((p) => ({ p, s: ctx.score(q, p) })).filter((x) => x.s > 20).sort((a, b) => b.s - a.s).slice(0, 8)
         .map(({ p }) => ({ group: 'Files', label: ctx.base(p), hint: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', run: () => ctx.openFile(p) })),
     });
@@ -388,7 +396,10 @@ export function init(ctx) {
     },
     async beforeCreate() {
       const m = await api.memory();
-      if (m.running >= 4 || m.freeMb < 900) toast(`Heads up: ${m.running} sessions running, ${m.freeMb} MB RAM free. Idle tabs sleep after ${settings.sleepMinutes || '∞'} min.`);
+      if (m.running >= 4 || m.freeMb < 900) {
+        const free = m.freeMb < 1024 ? `${m.freeMb} MB` : `${(m.freeMb / 1024).toFixed(1)} GB`;
+        toast(`${m.running} sessions running, ${free} of memory free.`, m.idle ? { label: `Sleep ${m.idle} idle`, run: async () => { const n = await api.sleepIdle(); toast(n ? `Put ${n} session${n === 1 ? '' : 's'} to sleep. Click one to wake it.` : 'Nothing is idle any more'); } } : undefined);
+      }
     },
   };
 }

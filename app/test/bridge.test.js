@@ -17,7 +17,7 @@ async function setup(t) {
     setStatus: (_t, s, extra = {}) => { status = s; log.push([s, extra.message || '']); },
     trackChange: (_t, file, when) => log.push([when, file]),
     shellBefore: async () => ({ tree: 'x' }), shellAfter: async (_t, _s, cmd) => log.push(['shell', cmd]),
-    onMeta: (_t, m) => log.push(['meta', m]), onLimits: (_t, l) => log.push(['limits', l]),
+    onConversation: (_t, id) => log.push(['conversation', id]), onMeta: (_t, m) => log.push(['meta', m]), onLimits: (_t, l) => log.push(['limits', l]),
   });
   await b.start();
   t.after(() => { b.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -153,4 +153,12 @@ test('version gate', () => {
   assert.equal(newer([2, 1, 358], [2, 1, 335]), true);
   assert.equal(newer([2, 1, 335], [2, 1, 335]), true);
   assert.equal(newer([2, 0, 999], [2, 1, 335]), false);
+});
+
+test('follows the tab to a new conversation after /clear, but not into a subagent', async (t) => {
+  const { ev, log } = await setup(t);
+  await ev('UserPromptSubmit', { session_id: 'new-one' });
+  await ev('PreToolUse', { tool_name: 'Read', tool_input: {}, session_id: 'sub', agent_id: 'a1' });
+  await ev('SessionEnd', { session_id: 'old-one', reason: 'clear' }); // arrives late: about the one that ended
+  assert.deepEqual(log.filter(([k]) => k === 'conversation').map(([, v]) => v), ['new-one']);
 });

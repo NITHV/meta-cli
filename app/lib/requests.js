@@ -106,6 +106,51 @@ function decisionFor(req, answer) {
   return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
 }
 
+/** What a command could do that is hard to take back, in a few words, or ''. A hint for the reader, not a
+ *  guard: it flags the common ones so a git push doesn't look like an npm test. */
+const START = '(?:^|[;&|\\n({`"\']|\\b(?:sudo|xargs|exec|then|do|-exec|-c|/c|-command)\\s)\\s*(?:-\\S+\\s+)*';
+const cmdIs = (re) => new RegExp(START + '(?:' + re + ')', 'i');
+const GIT = 'git\\s+(?:-[cC]\\s+\\S+\\s+|-\\S+\\s+)*';
+const RISKS = [
+  [new RegExp('\\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\\b[^;&\\n]*\\|\\s*(?:sudo\\s+)?(?:sh|bash|zsh|iex|invoke-expression|python3?|node)\\b', 'i'), 'Runs a script from the internet'],
+  [cmdIs(GIT + 'push\\b[^;&|\\n]*\\s(?:--force\\S*|-f|--delete|-d|--mirror|\\+\\S+)(?=\\s|$)'), 'Rewrites or deletes work on the remote'],
+  [cmdIs(GIT + 'push\\b'), 'Pushes to the remote'],
+  [cmdIs(GIT + '(?:reset\\b[^;&|\\n]*--hard|clean\\b|restore\\b|checkout\\s+(?:\\S+\\s+)?(?:--\\s|\\.(?=\\s|$))|stash\\s+(?:drop|clear))'), 'Throws away local changes'],
+  [cmdIs(GIT + 'branch\\b[^;&|\\n]*\\s(?:-D|--delete|-d)\\b'), 'Deletes a branch'],
+  [cmdIs('(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink|shred|rimraf|npx\\s+rimraf)(?=\\s|$)'), 'Deletes files'],
+  [/\bfind\b[^;&|\n]*\s-delete\b/i, 'Deletes files'],
+  [cmdIs('(?:npm|pnpm|yarn|cargo|twine)\\s+(?:publish|upload)\\b'), 'Publishes a package'],
+  [cmdIs('gh\\s+pr\\s+merge\\b'), 'Merges a pull request'],
+  [cmdIs('gh\\s+release\\s+(?:create|upload|edit)\\b'), 'Publishes a release'],
+  [cmdIs('gh\\s+\\S+\\s+delete\\b'), 'Deletes something on GitHub'],
+  [cmdIs('(?:kubectl|oc|helm)\\s[^;&|\\n]*\\b(?:delete|uninstall|drain)\\b'), 'Deletes from the cluster'],
+  [cmdIs('(?:terraform|tofu|pulumi)\\s[^;&|\\n]*\\b(?:apply|destroy|up)\\b'), 'Changes real infrastructure'],
+  [cmdIs('docker\\s+(?:\\S+\\s+)?(?:rm|rmi|prune)\\b'), 'Deletes containers, images or volumes'],
+  [cmdIs('(?:npx\\s+)?(?:vercel|netlify|firebase|fly|wrangler)\\b[^;&|\\n]*(?:--prod\\b|\\bdeploy\\b)'), 'Deploys'],
+  [cmdIs('(?:taskkill|kill|pkill|killall|stop-process|shutdown|restart-computer|stop-computer)\\b'), 'Stops programs or the PC'],
+];
+const RUNS_TEXT = /\b(?:bash|sh|zsh|pwsh|powershell|cmd|eval|ssh|iex)(?:\.exe)?\b/i; // here a quoted string is a command too
+function riskOf(tool, input) {
+  if (tool !== 'Bash' && tool !== 'PowerShell') return '';
+  const cmd = String(input?.command || '');
+  // Words inside quotes are usually just text: a commit message about "git push" pushes nothing.
+  const text = RUNS_TEXT.test(cmd) ? cmd : cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (q) => (/\$\(|`/.test(q) && q[0] === '"' ? q : ' _ '));
+  return RISKS.find(([re]) => re.test(text))?.[1] || '';
+}
+
+/** Both sides of an edit, so it can be shown as a real diff. */
+function sidesOf(tool, i = {}) {
+  if (tool === 'Edit') return { before: String(i.old_string ?? '').slice(0, 60_000), after: String(i.new_string ?? '').slice(0, 60_000) };
+  if (tool === 'Write') return { before: null, after: String(i.content ?? '').slice(0, 200_000) };
+  return null;
+}
+
+/** Is Claude's first-start question about the folder the last thing on the screen? */
+function atTrustPrompt(output) {
+  const tail = plainText(String(output || '').slice(-6000)).replace(/\s+/g, ' ').trim().slice(-400);
+  return /trust this folder/i.test(tail) && /(?:enter to confirm|esc to (?:cancel|exit))\W*$/i.test(tail);
+}
+
 /** What the window and the phone get to see of a pending request. */
 function publicRequest(req, root = '') {
   const d = describe(req.tool, req.input);
@@ -114,6 +159,7 @@ function publicRequest(req, root = '') {
   return {
     id: req.id, at: req.at, tool: req.tool, kind: d.kind, verb: d.verb, subject: d.subject, note: d.note || '',
     detail: d.detail.slice(0, 20_000), code: !!d.code, label: shortLabel(d),
+    risk: riskOf(req.tool, req.input), sides: sidesOf(req.tool, req.input),
     always: alwaysOption(req.suggestions), options: quickOptions(d), fromSubagent: !!req.agent,
   };
 }
@@ -134,12 +180,13 @@ function isReadOnlyCommand(cmd) {
   });
 }
 
+const plainText = (s) => s.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;:?<>=]*[ -/]*[@-~]/g, ' ');
 /** The number next to "No" in the prompt Claude last drew. It moves: some prompts have two kinds of yes, some three.
  *  Terminal output moves the cursor instead of writing spaces, so control codes count as gaps. */
 function noKey(output) {
-  const text = String(output || '').slice(-12_000).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;:?<>=]*[ -/]*[@-~]/g, ' ');
+  const text = plainText(String(output || '').slice(-12_000));
   const start = text.lastIndexOf('1.');
   return /([2-9])\.\s+No\b/.exec(start < 0 ? '' : text.slice(start))?.[1] || '';
 }
 
-module.exports = { noKey, describe, shortLabel, alwaysOption, quickOptions, decisionFor, publicRequest, isReadOnlyCommand, oneLine };
+module.exports = { noKey, riskOf, atTrustPrompt, describe, shortLabel, alwaysOption, quickOptions, decisionFor, publicRequest, isReadOnlyCommand, oneLine };

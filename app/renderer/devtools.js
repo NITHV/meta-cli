@@ -21,7 +21,7 @@ export function init(ctx) {
       rm.onclick = async () => { perms[kind] = perms[kind].filter((r) => r !== rule); await save(); };
       return el('div', { className: 'grow-row' }, el('span', { className: 'gp mono', textContent: rule }), rm);
     }), perms[kind].length ? null : el('p', { className: 'note', textContent: kind === 'allow' ? 'Nothing pre-approved.' : 'Nothing blocked.' }));
-    const input = el('input', { className: 'perm-input', placeholder: 'e.g. Bash(npm test:*)' });
+    const input = el('input', { className: 'perm-input', placeholder: 'e.g. Bash(npm test:*)', ariaLabel: 'Permission rule' });
     const addAllow = el('button', { className: 'ghost small', textContent: 'Always allow' });
     const addDeny = el('button', { className: 'ghost small danger', textContent: 'Always deny' });
     const add = async (kind) => { const v = input.value.trim(); if (!v) return; perms[kind] = [...perms[kind], v]; await save(); };
@@ -31,7 +31,7 @@ export function init(ctx) {
     $('#permsBody').replaceChildren(
       el('p', { className: 'note', textContent: 'Claude Code reads these rules for this project. "Always allow" skips the question; "Always deny" refuses without asking. Saved in .claude/settings.local.json (personal, not shared).' }),
       el('div', { className: 'git-actions' }, input, addAllow, addDeny),
-      el('div', { className: 'chips-wrap', style: 'padding:0' }, ...SUGGEST.filter((x) => !perms.allow.includes(x)).map((x) => {
+      el('div', { className: 'chips-wrap' }, ...SUGGEST.filter((x) => !perms.allow.includes(x)).map((x) => {
         const b = el('button', { className: 'chipbtn', textContent: '+ ' + x });
         b.onclick = () => { input.value = x; input.focus(); };
         return b;

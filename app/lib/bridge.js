@@ -91,6 +91,7 @@ function createBridge(ctx) {
   async function onEvent(tab, j, res) {
     const ev = j.hook_event_name;
     const main = !j.agent_id;
+    if (main && j.session_id && ev !== 'SessionEnd') ctx.onConversation?.(tab, String(j.session_id));
     if (j.model || j.context_window) ctx.onMeta(tab, { modelId: typeof j.model === 'string' ? j.model : '' });
     switch (ev) {
       case 'UserPromptSubmit':
@@ -178,6 +179,7 @@ function createBridge(ctx) {
 
   function onStatusLine(tab, j) {
     const cw = j.context_window || {};
+    if (j.session_id) ctx.onConversation?.(tab, String(j.session_id));
     ctx.onMeta(tab, {
       modelId: j.model?.id || '', modelName: j.model?.display_name || '',
       context: typeof cw.used_percentage === 'number' ? cw.used_percentage : null, contextSize: cw.context_window_size || 0,

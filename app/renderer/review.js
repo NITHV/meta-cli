@@ -13,6 +13,7 @@ export function init(ctx) {
   let zone = null; // the open comment box: { id, input }
   let marks = [];
   let hover = [];
+  let whole = null; // a new file: how many lines it has
 
   // ------------------------------------------------------------ reviewed marks (per session and file, until it changes again)
 
@@ -50,11 +51,16 @@ export function init(ctx) {
 
   function renderCount() {
     const ch = editor.getLineChanges() || [];
+    if (whole !== null) return stat(whole, 0);
     const n = (a, b) => (b >= a && b > 0 ? b - a + 1 : 0);
     const m = editor.getModel();
     const blank = (x) => x.getValueLength() === 0; // Monaco counts an empty file as one line
+    // A deleted file's last line break is not a line of its own.
     const add = blank(m.modified) ? 0 : ch.reduce((t, c) => t + n(c.modifiedStartLineNumber, c.modifiedEndLineNumber), 0);
-    const del = blank(m.original) ? 0 : ch.reduce((t, c) => t + n(c.originalStartLineNumber, c.originalEndLineNumber), 0);
+    const del = blank(m.original) ? 0 : ch.reduce((t, c) => t + n(c.originalStartLineNumber, c.originalEndLineNumber), 0) - (blank(m.modified) && m.original.getValue().endsWith('\n') ? 1 : 0);
+    stat(add, del);
+  }
+  function stat(add, del) {
     $('#rvStat').replaceChildren(el('span', { className: 'add', textContent: `+${add}` }), ' ', el('span', { className: 'del', textContent: `−${del}` }));
   }
 
@@ -77,7 +83,13 @@ export function init(ctx) {
     shown = { path: it.path, session: d.session || S.active };
     const old = editor.getModel();
     const lang = ctx.langFor(it.path);
-    editor.setModel({ original: m.editor.createModel(d.before, lang), modified: m.editor.createModel(d.after, lang) });
+    // Monaco sees an empty file as one line, and would show that as deleted. So a new file is compared
+    // with itself, and its lines are marked as added here.
+    const isNew = !d.before && !!d.after;
+    whole = isNew ? d.after.replace(/\n$/, '').split('\n').length : null;
+    editor.updateOptions({ hideUnchangedRegions: { enabled: !isNew, contextLineCount: 4, minimumLineCount: 6 }, renderSideBySide: !isNew && store.get('meta.sideBySide', false) });
+    editor.setModel({ original: m.editor.createModel(isNew ? d.after : d.before, lang), modified: m.editor.createModel(d.after, lang) });
+    if (isNew) editor.getModifiedEditor().createDecorationsCollection([{ range: new m.Range(1, 1, whole, 1), options: { isWholeLine: true, className: 'new-line' } }]);
     old?.original.dispose();
     old?.modified.dispose();
     marks = [];
@@ -88,6 +100,8 @@ export function init(ctx) {
       try { await d.onRevert(); toast(`Reverted ${it.path}`); ctx.changed(); items.splice(at, 1); if (items.length) { at = Math.min(at, items.length - 1); show(); } else ctx.showReader(false); } catch (e) { toast(e.message); }
     };
     renderBar();
+    $('#rvSplit').hidden = isNew;
+    if (isNew) stat(whole, 0);
     renderComments();
   }
   function step(d) {

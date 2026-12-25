@@ -20,13 +20,13 @@
       <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
     </button>
     <div id="sideSeg" class="seg views" role="tablist" aria-label="Sidebar view">
-      <button data-view="sessions" class="on" role="tab" title="Sessions">
+      <button data-view="sessions" class="on" role="tab" aria-selected="true" aria-controls="view-sessions" title="Sessions">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/></svg><span class="lbl">Sessions</span><span id="needsBadge" class="badge-n" hidden></span>
       </button>
-      <button data-view="files" role="tab" title="Files">
+      <button data-view="files" role="tab" aria-selected="false" aria-controls="view-files" title="Files">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><span class="lbl">Files</span><span id="changedCount" class="count"></span>
       </button>
-      <button data-view="git" role="tab" title="Source control and queue">
+      <button data-view="git" role="tab" aria-selected="false" aria-controls="view-git" title="Source control and queue">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 9c0 5-12 3-12 8"/></svg><span class="lbl">Git</span>
       </button>
     </div>
@@ -52,16 +52,17 @@
 
   <div id="body">
     <aside id="sidebar">
-      <div class="side-view" data-view="sessions">
+      <div class="side-view" data-view="sessions" id="view-sessions" role="tabpanel" aria-label="Sessions">
         <div id="sessionList" class="scroll"></div>
       </div>
-      <div class="side-view" data-view="files" hidden>
+      <div class="side-view" data-view="files" id="view-files" role="tabpanel" aria-label="Files" hidden>
         <div id="tree" class="scroll"></div>
       </div>
-      <div class="side-view scroll" data-view="git" hidden>
+      <div class="side-view scroll" data-view="git" id="view-git" role="tabpanel" aria-label="Git" hidden>
         <div class="side-section">
           <div class="side-head"><span>Source control</span><button id="openGit" class="link" title="Ctrl+Shift+G">Open</button></div>
           <div id="gitSummary" class="row muted"></div>
+          <div id="gitSide"></div>
         </div>
         <div class="side-section">
           <div class="side-head"><span>Queue</span><button id="openQueue" class="link">Open</button></div>
@@ -201,7 +202,7 @@
       </div>
       <div id="docView" class="scroll panel" hidden><div id="docBody"></div></div>
       <div id="boardView" class="scroll panel" hidden>
-        <form id="boardAdd" class="git-actions"><input id="boardText" class="perm-input" placeholder="An idea or task. Start Claude on it later." autocomplete="off"><button class="ghost small">Add</button></form>
+        <form id="boardAdd" class="git-actions"><input id="boardText" class="perm-input" aria-label="New card" placeholder="An idea or task. Start Claude on it later." autocomplete="off"><button class="ghost small">Add</button></form>
         <div id="boardCols" class="board"></div>
       </div>
       <div id="portsView" class="scroll panel" hidden>
@@ -230,14 +231,14 @@
             <button type="submit" class="ghost">Add to queue</button>
           </div>
         </form>
-        <div class="qbar">
+        <div id="queueBar" class="qbar">
           <span id="queueState" class="muted"></span>
           <span class="spacer"></span>
           <button id="queueStop" class="ghost small" hidden>Stop</button>
           <button id="queueLater" class="ghost small"></button>
           <button id="queueStart" class="primary">Run now</button>
         </div>
-        <p class="note">Each task runs on its own copy of the repo (a git worktree), one after another. Nothing touches your files until you press Apply. If a task hits your usage limit, the queue waits for the reset and carries on.</p>
+        <p class="note">Add tasks, then run them now, at a set time, or when your usage limit resets. Each one works on its own copy of the repo (a git worktree), and nothing touches your files until you press Apply. If a task hits your usage limit, the queue waits for the reset and carries on.</p>
         <div id="queueList"></div>
       </div>
     </section>
@@ -276,19 +277,19 @@
   </div>
 
   <div id="quick" class="modal" hidden>
-    <div class="quick-card" role="dialog" aria-label="Open file">
+    <div class="quick-card" role="dialog" aria-modal="true" aria-label="Open file">
       <label class="quick-input">
         <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m9.3 9.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <input id="quickInput" placeholder="Search files by name" aria-label="File name" autocomplete="off" spellcheck="false">
+        <input id="quickInput" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="quickList" placeholder="Search files by name" aria-label="File name" autocomplete="off" spellcheck="false">
         <kbd>Esc</kbd>
       </label>
-      <div id="quickList"></div>
+      <div id="quickList" role="listbox" aria-label="Results"></div>
       <div class="quick-foot" id="quickFoot"><span>Enter open</span><span>Alt+Enter mention in Claude</span></div>
     </div>
   </div>
 
   <div id="askModal" class="modal" hidden>
-    <div class="quick-card dialog" role="dialog" aria-labelledby="askTitle">
+    <div class="quick-card dialog" role="dialog" aria-modal="true" aria-labelledby="askTitle">
       <h2 id="askTitle"></h2>
       <div id="askField"></div>
       <div class="dialog-actions"><button id="askCancel" class="ghost">Cancel</button><button id="askOk" class="primary">OK</button></div>
@@ -296,7 +297,7 @@
   </div>
 
   <div id="broadcastModal" class="modal" hidden>
-    <div class="quick-card dialog" role="dialog" aria-labelledby="broadcastTitle">
+    <div class="quick-card dialog" role="dialog" aria-modal="true" aria-labelledby="broadcastTitle">
       <h2 id="broadcastTitle">Send one prompt to several tabs</h2>
       <textarea id="broadcastText" rows="5" placeholder="The same task for each tab, so you can compare answers"></textarea>
       <div id="broadcastTabs" class="chk-list"></div>
@@ -305,35 +306,35 @@
   </div>
 
   <div id="palette" class="modal" hidden>
-    <div class="quick-card" role="dialog" aria-label="Commands">
+    <div class="quick-card" role="dialog" aria-modal="true" aria-label="Commands">
       <label class="quick-input">
         <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m9.3 9.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <input id="paletteInput" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
+        <input id="paletteInput" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="paletteList" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
         <kbd>Esc</kbd>
       </label>
-      <div id="paletteList"></div>
+      <div id="paletteList" role="listbox" aria-label="Results"></div>
     </div>
   </div>
 
   <div id="snip" class="modal" hidden>
-    <div class="quick-card" role="dialog" aria-label="Insert snippet">
+    <div class="quick-card" role="dialog" aria-modal="true" aria-label="Insert snippet">
       <label class="quick-input">
-        <input id="snipInput" placeholder="Insert a saved prompt" aria-label="Snippet" autocomplete="off" spellcheck="false">
+        <input id="snipInput" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="snipList" placeholder="Insert a saved prompt" aria-label="Snippet" autocomplete="off" spellcheck="false">
         <kbd>Esc</kbd>
       </label>
-      <div id="snipList"></div>
+      <div id="snipList" role="listbox" aria-label="Snippets"></div>
       <div class="quick-foot"><span>Enter insert</span><span>Ctrl+Enter insert and send</span><button id="manageSnippets" class="link">Manage snippets</button></div>
     </div>
   </div>
 
-  <div id="menu" class="menu" hidden></div>
+  <div id="menu" class="menu" role="menu" hidden></div>
+  <div id="live" class="sr" aria-live="assertive"></div>
   <div id="toast" role="status" hidden></div>
 
   <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
-  <script src="../node_modules/mermaid/dist/mermaid.min.js"></script>
   <!-- Monaco's AMD loader last: scripts after it would register as AMD modules, not globals -->
   <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
   <script type="module" src="app.js"></script>

@@ -16,7 +16,29 @@ export function init(ctx) {
     $('#gitSummary').textContent = !g.repo ? 'Not a git repository'
       : [g.branch || 'no branch', n ? `${n} changed` : 'clean', g.ahead && `${g.ahead} to push`, g.behind && `${g.behind} to pull`].filter(Boolean).join(' · ');
     if (!$('#gitView').hidden) render();
+    renderSide();
     ctx.renderInspector();
+  }
+
+  const codeOf = (f, isStaged) => (f.conflict ? '!' : f.untracked ? 'U' : isStaged ? f.code[0] : f.code.slice(-1));
+  const WORD = { '!': 'Conflict', U: 'New', A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
+  const diffOf = (f, isStaged) => ({ path: f.path, load: async () => ({ ...await api.gitDiff(f.path, isStaged), meta: isStaged ? 'staged' : f.untracked ? 'new file' : 'not staged' }) });
+
+  /** The sidebar: what changed, one click from its diff. Staging and committing happen in the panel. */
+  const SIDE_MAX = 60;
+  function renderSide() {
+    const files = g.files || [];
+    $('#openGit').textContent = files.length ? 'Review and commit' : 'Open';
+    const diffs = files.map((f) => diffOf(f, f.staged && !f.unstaged));
+    $('#gitSide').replaceChildren(...files.slice(0, SIDE_MAX).map((f, i) => {
+      const code = codeOf(f, f.staged && !f.unstaged);
+      const b = el('button', { className: 'row file', title: `${f.path}\n${WORD[code] || code}${f.staged ? ', staged' : ''}` },
+        el('span', { className: 'name', textContent: ctx.base(f.path) }),
+        el('span', { className: 'kind ' + ({ U: 'new', A: 'new', D: 'deleted', '!': 'deleted' }[code] || 'edited'), textContent: (WORD[code] || code).toLowerCase() }));
+      b.onclick = () => ctx.openDiffs(diffs, i);
+      return b;
+    }));
+    if (files.length > SIDE_MAX) $('#gitSide').append(el('div', { className: 'empty-list', textContent: `and ${files.length - SIDE_MAX} more` }));
   }
 
   function openPanel(which = 'changes') {
@@ -54,10 +76,7 @@ export function init(ctx) {
     if (!files.length) return null;
     const all = el('button', { className: 'link', textContent: isStaged ? 'Unstage all' : 'Stage all' });
     all.onclick = () => run(async () => { await (isStaged ? api.gitUnstage : api.gitStage)(files.map((f) => f.path)); refresh(); });
-    const diffs = files.map((f) => ({
-      path: f.path,
-      load: async () => ({ ...await api.gitDiff(f.path, isStaged), meta: isStaged ? 'staged' : f.untracked ? 'new file' : 'not staged' }),
-    }));
+    const diffs = files.map((f) => diffOf(f, isStaged));
     return el('div', {}, el('div', { className: 'ggroup-title' }, el('span', { textContent: `${title} ${files.length}` }), all),
       ...files.map((f, i) => fileRow(f, isStaged, () => ctx.openDiffs(diffs, i))));
   }
@@ -72,8 +91,8 @@ export function init(ctx) {
       refresh();
       toast(`Discarded changes to ${ctx.base(f.path)}`, { label: 'Undo', run: () => run(async () => { await api.gitUndiscard(token); refresh(); }) });
     });
-    const code = f.conflict ? '!' : f.untracked ? 'U' : isStaged ? f.code[0] : f.code.slice(-1);
-    const word = f.conflict ? 'Conflict' : { U: 'New', A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' }[code] || code;
+    const code = codeOf(f, isStaged);
+    const word = WORD[code] || code;
     return el('div', { className: 'grow-row' }, el('span', { className: 'gc', textContent: code, title: word }), open, drop, act);
   }
 

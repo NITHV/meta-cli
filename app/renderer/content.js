@@ -129,6 +129,7 @@ export function init(ctx) {
     const copy = $('#mdView').cloneNode(true);
     const blocks = [...copy.querySelectorAll('.mermaid-src[data-src]')];
     if (blocks.length) {
+      try { await ctx.loadMermaid(); } catch (e) { return toast(e.message); }
       window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' });
       let n = 0;
       for (const b of blocks) {
@@ -338,15 +339,15 @@ export function init(ctx) {
     mermaidTheme: () => THEMES[theme].mermaid,
     monacoTheme: () => THEMES[theme].monaco,
     commands: () => [
-      { label: 'Edit this file', hint: 'Markdown gets a live preview', run: startEdit },
-      { label: 'Export this Markdown to PDF', run: exportPdf },
+      { group: 'Files and search', label: 'Edit this file', hint: 'Markdown gets a live preview', run: startEdit },
+      { group: 'Files and search', label: 'Export this Markdown to PDF', run: exportPdf },
       { label: 'Notes for this tab', run: openNotes },
       { label: 'Prompt history…', key: 'Ctrl Shift H', run: openHistory },
-      { label: 'Send one prompt to several tabs…', run: broadcast },
-      { label: 'Compare two tabs side by side…', run: pickCompare },
-      S.compare ? { label: 'Stop comparing', run: stopCompare } : null,
-      { label: 'Theme…', run: pickTheme },
-      { label: 'Layout…', run: pickLayout },
+      { group: 'Sessions', label: 'Send one prompt to several tabs…', run: broadcast },
+      { group: 'Sessions', label: 'Compare two tabs side by side…', run: pickCompare },
+      S.compare ? { group: 'Sessions', label: 'Stop comparing', run: stopCompare } : null,
+      { group: 'View and settings', label: 'Theme…', run: pickTheme },
+      { group: 'View and settings', label: 'Layout…', run: pickLayout },
     ].filter(Boolean),
   };
 }

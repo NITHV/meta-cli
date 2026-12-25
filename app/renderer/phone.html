@@ -14,12 +14,12 @@
   @font-face { font-family: "Inter Variable"; src: url("/inter.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; }
   :root {
     --base: #151417; --surface: #1B1A1E; --raised: #242328; --term: #111013; --line: #2A292E; --line-strong: #3A3940;
-    --text: #F2F1F3; --text-2: #B2B0B7; --faint: #8D8B92; --accent: #4E8EF7; --needs: #FF6363; --done: #3FBF6F; --idle: #5C5A61; --error: #FF6B60;
+    --text: #F2F1F3; --text-2: #B2B0B7; --faint: #9896A0; --accent: #4E8EF7; --accent-fill: #2F6FE4; --needs: #FF6363; --done: #3FBF6F; --idle: #5C5A61; --status-ink: #131215; --error: #FF6B60;
     --mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, monospace; color-scheme: dark;
   }
   @media (prefers-color-scheme: light) {
     :root { --base: #FFFFFF; --surface: #F7F6F8; --raised: #FFFFFF; --term: #FFFFFF; --line: #E6E4E8; --line-strong: #D3D1D6;
-      --text: #1D1C20; --text-2: #45434A; --faint: #6A6870; --accent: #2F6FE4; --needs: #E5484D; --done: #1E9E50; --idle: #8E8C93; --error: #CD2B31; color-scheme: light; }
+      --text: #1D1C20; --text-2: #45434A; --faint: #626068; --accent: #2F6FE4; --needs: #B8262B; --done: #187A3E; --idle: #7C7A82; --status-ink: #FFFFFF; --error: #B8262B; color-scheme: light; }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
@@ -27,7 +27,7 @@
   button { font: inherit; font-weight: 500; color: inherit; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); touch-action: manipulation; }
   button:active { filter: brightness(1.15); }
   button:disabled { opacity: .5; }
-  button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+  button.primary { background: var(--accent-fill); border-color: transparent; color: #fff; font-weight: 600; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; width: 20px; height: 20px; flex: none; }
   header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: env(safe-area-inset-top) 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -45,6 +45,10 @@
   .tile { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: #fff; background: var(--idle); flex: none; }
   .tile svg { width: 15px; height: 15px; stroke-width: 2.2; }
   .tile.needs { background: var(--needs); } .tile.working { background: var(--accent); } .tile.done { background: var(--done); }
+  .tile.needs, .tile.working, .tile.done { color: var(--status-ink); }
+  /* Hard to take back. Not coral: that only ever means a session is waiting. */
+  .risk { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; margin: 0 0 8px; padding: 0 10px; border: 1px solid var(--text-2); border-radius: 7px; font-size: 13px; font-weight: 600; }
+  .risk svg { width: 15px; height: 15px; stroke-width: 2; }
   .need { padding: 4px 14px 14px; margin-bottom: 10px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); }
   .need .row { border: 0; }
   .what { margin: 0 0 6px; font-size: 13.5px; color: var(--text-2); }
@@ -71,6 +75,8 @@
   #keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   #keys button { min-width: 46px; padding: 0 10px; flex: none; }
   form { display: flex; gap: 8px; }
+  .why { flex: 1; }
+  .acts .why button { flex: none; }
   input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; font: 16px "Inter Variable", system-ui, sans-serif; color: var(--text); background: var(--base); border: 1px solid var(--line-strong); border-radius: 9px; }
   #toast { position: fixed; left: 16px; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 5; padding: 12px 16px; border-radius: 10px; background: var(--text); color: var(--base); text-align: center; }
   @media (prefers-reduced-motion: no-preference) { button { transition: filter .15s; } }
@@ -109,8 +115,8 @@
   const q = (p) => (share ? p + (p.includes('?') ? '&' : '?') + 's=' + share : p);
   const $ = (s) => document.querySelector(s);
   const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(Boolean)); return n; };
-  const LABEL = { working: 'Working', needs: 'Needs you', done: 'Done', idle: 'Idle', paused: 'Not running' };
-  const ICON = { needs: 'M12 7v6M12 17v.5', working: 'M8 9l3 3-3 3M13 15h4', done: 'M6 12l4 4 8-8', idle: 'M8 12h8', paused: 'M10 8v8M14 8v8' }; // fixed strings, never user text
+  const LABEL = { working: 'Working', needs: 'Needs you', done: 'Done', idle: 'Idle', paused: 'Asleep' };
+  const ICON = { needs: 'M12 5v8.5M12 18.5v.5', working: 'M5.5 7l5 5-5 5M13 17h6', done: 'M6 12l4 4 8-8', idle: 'M7 12h10', paused: 'M9 7v10M15 7v10' }; // fixed strings, never user text
   let me = { full: false }, sessions = [], current = null, es = null, term = null;
   let changedAt = 0, signature = '';
 
@@ -140,7 +146,11 @@
   /** The request and the buttons that answer it. */
   function request(s, inside) {
     const r = s.request;
-    if (!r) return [el('p', { className: 'what', textContent: s.message || 'Waiting for you' })];
+    if (!r) {
+      const b = el('button', { className: 'primary', textContent: 'Open to answer' });
+      b.onclick = () => open(s.id);
+      return [el('p', { className: 'what', textContent: s.message || 'Waiting for you' }), el('div', { className: 'acts' }, b)];
+    }
     const send = async (body, all) => {
       if (Date.now() - changedAt < 400) return; // the list moved under your finger
       for (const b of all.children) b.disabled = true;
@@ -159,17 +169,30 @@
     }
     const d = el('pre', { className: 'detail' });
     for (const line of r.detail.split('\n')) d.append(el('span', { className: r.verb !== 'edit' ? '' : line.startsWith('+ ') ? 'add' : line.startsWith('- ') ? 'del' : '', textContent: line + '\n' }));
-    add('Allow', { action: 'allow' }, 'primary');
+    add('Allow', { action: 'allow' }, r.risk ? '' : 'primary');
     if (r.always) add(r.always.label, { action: 'always' });
-    add('Deny', { action: 'deny' });
-    return [el('p', { className: 'what', textContent: 'Wants to ' + r.verb + (r.note ? ' · ' + r.note : '') }), d, acts];
+    // Deny, with room to say what to do instead. Claude reads the reason and carries on.
+    const deny = el('button', { textContent: 'Deny' });
+    deny.onclick = () => {
+      const why = el('input', { placeholder: 'What instead? (optional)', ariaLabel: 'Tell Claude what to do instead', autocomplete: 'off', enterKeyHint: 'send', maxLength: 2000 });
+      const form = el('form', { className: 'why' }, why, el('button', { textContent: 'Deny' }));
+      form.onsubmit = (e) => { e.preventDefault(); const message = why.value.trim(); why.blur(); send({ action: 'deny', message }, form); };
+      acts.replaceChildren(form);
+      why.focus();
+    };
+    acts.append(deny);
+    let risk = null;
+    if (r.risk) { risk = el('p', { className: 'risk' }); risk.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></svg>'; risk.append(r.risk); }
+    return [el('p', { className: 'what', textContent: 'Wants to ' + r.verb + (r.note ? ' · ' + r.note : '') }), risk, d, acts].filter(Boolean);
   }
 
   function render() {
     const sig = sessions.map((s) => s.request?.id || '').join();
-    if (sig !== signature) { signature = sig; changedAt = Date.now(); }
+    const same = sig === signature;
+    if (!same) { signature = sig; changedAt = Date.now(); }
     const needs = sessions.filter((s) => s.status === 'needs');
     document.title = needs.length ? `(${needs.length}) Tando` : 'Tando';
+    if (same && document.activeElement?.closest?.('.why')) { if (current) showCurrent(); return; } // you are typing a reason
     const out = [];
     if (needs.length) out.push(el('h2', { textContent: 'Needs you' }), ...needs.map((s) => el('div', { className: 'need' }, row(s), ...request(s, false))));
     for (const [title, of] of [['Working', ['working']], ['Done', ['done']], ['Idle', ['idle', 'paused']]]) {
@@ -180,12 +203,30 @@
     $('#list').replaceChildren(...out);
     if (current) showCurrent();
   }
+  /** Tando stops idle sessions to save memory. Bring one back, in the same conversation. */
+  function wakeUp(s) {
+    const b = el('button', { className: 'primary', textContent: 'Wake it up' });
+    b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = 'Waking up…';
+      if (await post('/api/wake/' + s.id, {})) { await refresh(); if (current?.id === s.id) connect(s.id); } else { b.disabled = false; b.textContent = 'Wake it up'; }
+    };
+    return [el('p', { className: 'what', textContent: 'This session is asleep to save memory. The conversation is kept.' }), el('div', { className: 'acts' }, b)];
+  }
   function showCurrent() {
     const s = sessions.find((x) => x.id === current.id);
     if (!s) return;
     $('#title').textContent = s.name;
     $('#vstatus').textContent = LABEL[s.status] || s.status;
     $('#vstatus').className = s.status;
+    const asleep = s.status === 'paused';
+    $('#bar').hidden = !me.full || asleep;
+    if (me.full && asleep) {
+      if ($('#vneed').dataset.id !== 'asleep') $('#vneed').replaceChildren(...wakeUp(s));
+      $('#vneed').dataset.id = 'asleep';
+      $('#vneed').hidden = false;
+      return;
+    }
     const show = me.full && s.status === 'needs' && !!s.request;
     if (show && $('#vneed').dataset.id !== s.request.id) { $('#vneed').replaceChildren(...request(s, true)); $('#vneed').dataset.id = s.request.id; }
     if (!show) $('#vneed').dataset.id = '';
@@ -217,6 +258,10 @@
     $('#back').hidden = !!me.session;
     $('#text').textContent = '';
     if (!me.session) history.pushState({ id }, ''); // the phone's back gesture returns to the list
+    connect(id);
+    showCurrent();
+  }
+  function connect(id) {
     es?.close();
     term?.dispose();
     term = new Terminal({ fontSize: 12, disableStdin: true, scrollback: 5000, theme: { background: '#111013', foreground: '#DCDBDF' } });
@@ -231,7 +276,6 @@
     });
     es.addEventListener('data', (m) => term.write(JSON.parse(m.data), scheduleText));
     es.addEventListener('resize', (m) => { const d = JSON.parse(m.data); term.resize(d.cols, d.rows); setTimeout(fit, 50); });
-    showCurrent();
   }
   function closeView() { es?.close(); current = null; $('#view').hidden = true; $('#home').hidden = false; refresh(); }
   $('#back').onclick = () => history.back();

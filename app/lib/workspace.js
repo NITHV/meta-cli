@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { git, tryGit, nul } = require('./git');
+const { canSleep } = require('./keepalive');
 
 function init(ctx) {
   const { ipcMain, send, live } = ctx;
@@ -250,25 +251,29 @@ function init(ctx) {
   // Idle Claude tabs (finished, untouched for a while, not on screen) are stopped;
   // clicking the tab resumes the same conversation with --resume.
 
-  const SLEEP_AFTER = () => ctx.settings().sleepMinutes * 60_000;
-  setInterval(() => {
-    const limit = SLEEP_AFTER();
-    if (limit <= 0) return;
-    for (const [id, l] of live) {
-      const s = findSession(id);
-      if (!s || s.kind !== 'claude') continue;
-      const onScreen = ctx.getWin()?.isFocused() && ctx.state.active[s.project] === id;
-      const idle = l.status === 'done' || l.status === 'idle';
-      if (idle && !onScreen && Date.now() - l.lastActive > limit && ctx.transcriptFile(s.claudeId)) {
-        s.asleep = true;
-        try { l.proc.kill(); } catch { /* gone */ }
-      }
+  // Sessions you use from another device are left alone (lib/keepalive.js).
+
+  const canSleepNow = (limit, onScreen) => [...live].filter(([id, l]) => {
+    const s = findSession(id);
+    return s && canSleep(s, l, { now: Date.now(), limit, onScreen: onScreen(s), settings: ctx.settings() }) && ctx.transcriptFile(s.claudeId);
+  });
+  function putToSleep(list) {
+    for (const [id, l] of list) {
+      findSession(id).asleep = true;
+      try { l.proc.kill(); } catch { /* gone */ }
     }
+    return list.length;
+  }
+  const inFront = (s) => ctx.state.project === s.project && ctx.state.active[s.project] === s.id;
+  setInterval(() => {
+    const limit = ctx.settings().sleepMinutes * 60_000;
+    if (limit > 0) putToSleep(canSleepNow(limit, (s) => ctx.getWin()?.isFocused() && ctx.state.active[s.project] === s.id));
   }, 60_000).unref();
+  ipcMain.handle('sessions:sleepIdle', () => putToSleep(canSleepNow(0, inFront)));
 
   ipcMain.handle('settings:get', () => ctx.settings());
   ipcMain.handle('settings:set', (_e, patch) => {
-    const allowed = ['sleepMinutes', 'sound', 'theme', 'notify', 'fontSize', 'autoName', 'trackShell', 'updateCheck', 'phoneAuto'];
+    const allowed = ['sleepMinutes', 'sound', 'theme', 'notify', 'fontSize', 'autoName', 'trackShell', 'updateCheck', 'phoneAuto', 'keepRemote'];
     ctx.state.settings = { ...(ctx.state.settings || {}) };
     for (const k of allowed) if (k in (patch || {})) ctx.state.settings[k] = patch[k];
     ctx.saveState();
@@ -277,6 +282,7 @@ function init(ctx) {
 
   ipcMain.handle('memory:info', () => ({
     running: [...live.values()].length,
+    idle: canSleepNow(0, inFront).length, // could be put to sleep right now
     freeMb: Math.round(os.freemem() / 1048576),
     totalMb: Math.round(os.totalmem() / 1048576),
   }));

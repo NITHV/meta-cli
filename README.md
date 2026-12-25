@@ -40,7 +40,8 @@ Tando needs no API key and makes no paid calls of its own: sessions run on your 
 | Ctrl+, | Settings |
 | Ctrl+B / Ctrl+\\ | Toggle the sidebar / the reader |
 
-- **Answer from anywhere:** permission requests and single-choice questions can be answered from the sessions list or your phone. **Deny** takes a reason, which Claude gets as your words. Answering in the terminal always works too; the first answer wins.
+- **Answer from anywhere:** permission requests and single-choice questions can be answered from the sessions list or your phone. **Deny** takes a reason, which Claude gets as your words. Answering in the terminal always works too; the first answer wins. A command that pushes, deletes or runs with extra rights is marked as such.
+- **Stays connected to your phone:** a session you opened with `/remote-control` is never put to sleep, the PC stays awake while it runs, and if Claude crashes Tando starts it again and Remote Control reconnects. **Keep awake** in a tab's right-click menu does the same for any session. Closing the lid still puts the PC to sleep, unless you change that in Windows.
 - **Changes** lists every file the active session changed, including files changed by shell commands in a git repository, with a diff and **Undo changes**. **Timeline** shows each edit with "Undo back to here".
 - **Review:** step through the changed files, tick them off, and comment on a line. Your comments go into Claude's prompt together, for you to send.
 - **Usage limits:** the sidebar shows how much of your 5-hour and weekly Claude limits is used, and warns when you'd run out before the reset at the current pace.
