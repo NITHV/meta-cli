@@ -79,3 +79,18 @@ test('works from a subfolder of a repository', async () => {
   assert.deepEqual((await r.snaps.compare(sub, before, await r.snaps.take(sub))).map((c) => c.file), ['a.txt']);
   r.done();
 });
+
+test('works when the folder is opened under another name', async () => {
+  const r = repo();
+  r.put('sub/a.txt', 'one\n'); r.git('add', '-A'); r.git('commit', '-qm', 'init');
+  const link = `${r.dir}-link`;
+  fs.symlinkSync(r.dir, link, 'junction');
+  try {
+    for (const [root, file] of [[link, 'sub/a.txt'], [path.join(link, 'sub'), 'a.txt']]) {
+      r.put('sub/a.txt', 'one\n');
+      const before = await r.snaps.take(root);
+      r.put('sub/a.txt', 'two\n');
+      assert.deepEqual(await r.snaps.compare(root, before, await r.snaps.take(root)), [{ file, before: 'one\n', after: 'two\n' }]);
+    }
+  } finally { fs.unlinkSync(link); r.done(); }
+});

@@ -30,7 +30,10 @@ function createSnapshots(storeDir) {
     const real = path.resolve(root, (await git(root, ['rev-parse', '--git-path', 'index'])).trim());
     try { fs.copyFileSync(real, index); } catch { /* no commits or empty index yet */ }
     const env = { ...process.env, GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: path.join(dir, 'objects'), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects, GIT_OPTIONAL_LOCKS: '0' };
-    return { env, top: path.resolve(top) };
+    // Where the project sits inside the repository, in git's words. Comparing paths ourselves goes wrong when the
+    // same folder has two names: a short path (RUNNER~1), a junction, a mapped drive.
+    const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+    return { env, top: path.resolve(top), prefix };
   }
   const repo = (root) => { if (!repos.has(root)) repos.set(root, open(root).catch(() => null)); return repos.get(root); };
 
@@ -69,8 +72,8 @@ function createSnapshots(storeDir) {
     const out = [];
     for (const f of names) {
       const abs = path.join(r.top, f);
-      const rel = path.relative(root, abs).split(path.sep).join('/');
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue; // the project is a subfolder of the repo
+      if (!f.startsWith(r.prefix)) continue; // the project is a subfolder of the repo
+      const rel = f.slice(r.prefix.length);
       // "After" is what's on disk now. "Before" comes out of git, which may hold LF where the disk had
       // CRLF: match the file's current line endings, or git's checkout rules when the file is gone.
       let after = null;
