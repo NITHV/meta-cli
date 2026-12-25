@@ -302,6 +302,10 @@ A Raised track with a 2px inner padding and 8px radius; segments are 26px tall a
 ### Session Source List (signature)
 Rows are 38px with a 22px status tile, name over project, and a right-hand meta label. Groups read Needs you, then Working, then Done, each under a sentence-case label with its count. In a needs-you row the meta label turns coral. Hover uses Hover; the selected row uses Selected. At 900px the list collapses to the tile rail.
 
+**Request card:** a needs-you row for a session that is not on screen opens into a card: what it wants, the exact command or edit in a mono block on Terminal Black (scrolls after about 150px), then Allow (primary), Always and Deny as small buttons. Questions list their options as full-width buttons; plans offer Read plan. Deny swaps the buttons for a reason field. New cards ignore clicks for 400ms, so a card that slides under the pointer is never answered by accident. The session on screen gets no card: its terminal and the footer already ask. In the tile rail cards hide.
+
+**Limit meters:** the sidebar foot shows 5h and Week as 4px bars with a tabular percentage, in Text Secondary until they run hot.
+
 ### Status Tiles
 22px rounded squares (16px small variant) filled with the status color, white 12px line glyph at 2.2px stroke, faint inset highlight. They are the main status signal everywhere: list, header, inspector.
 
@@ -316,6 +320,15 @@ A 40px Surface bar that names what is waiting on the left and lists the keys tha
 
 ### Inputs / Fields
 Ground fill, 1px hairline, 8px radius (6px for compact inline fields), 13px sans or 12 to 13px mono for commit messages and command fields. Focus is a 2px Focus Blue outline drawn inside the border.
+
+### Review Bar
+A 38px bar over the diff: previous / next with "2 of 5", added and removed counts, Side by side, and a Reviewed checkbox. A blue plus in the gutter opens a comment box under the line; a bar at the bottom counts the comments and sends them to the session.
+
+### Settings
+Opens in the reader column. Rows under sentence-case labels: name, one line of explanation in Faint, and a switch, select or ghost button at the right, separated by hairlines. A switch is a 34 x 20px pill, Focus Blue when on.
+
+### Toast
+Inverted ground (light on dark, dark on light) at the bottom centre. Reversible actions act at once and offer Undo here instead of asking first; only what can't be undone asks, in Tando's own dialog.
 
 ### Command Palette
 640px, 14px radius, Raised at 86% over a 24px blur, strong hairline border, Pop shadow, dimmed scrim below. A 54px input row at 16px type, 40px result rows with the selected row on Selected and matches in blue, and a footer of keycap hints.

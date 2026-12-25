@@ -100,7 +100,7 @@ export function init(ctx) {
   /** Leave edit mode. Returns false if the user chose to keep editing. */
   async function stopEdit({ force = false } = {}) {
     if (!editing) return true;
-    if (!force && isDirty() && !confirm(`Discard unsaved changes to ${editing.path}?`)) return false;
+    if (!force && isDirty() && !await ctx.sure({ title: 'Discard unsaved changes?', body: editing.path, ok: 'Discard', danger: true })) return false;
     const p = editing.path;
     if (editing.width !== undefined) $('#reader').style.width = editing.width;
     editing.sub.dispose();
@@ -248,6 +248,7 @@ export function init(ctx) {
   // ------------------------------------------------------------ themes
 
   function applyTheme(name) {
+    if (name === theme && document.documentElement.dataset.theme) return;
     theme = THEMES[name] ? name : 'dark';
     document.documentElement.dataset.theme = theme;
     const t = THEMES[theme];
@@ -260,12 +261,11 @@ export function init(ctx) {
     ctx.F.openPicker({
       placeholder: 'Theme',
       items: [['dark', 'Dark'], ['light', 'Light'], ['contrast', 'High contrast']].map(([k, label]) => ({
-        label: label + (k === theme ? '  ●' : ''),
+        label, hint: k === theme ? 'current' : '',
         run: async () => { applyTheme(k); await api.setSettings({ theme: k }); },
       })),
     });
   }
-  api.settings().then((s) => applyTheme(s.theme || 'dark'));
 
   // ------------------------------------------------------------ layouts
 
@@ -319,6 +319,7 @@ export function init(ctx) {
 
   return {
     ask,
+    applyTheme,
     startEdit,
     stopEdit,
     save,

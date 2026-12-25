@@ -2,138 +2,249 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>meta · phone</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1B1A1E">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F8">
+<title>Tando</title>
 <link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="/xterm.css">
 <style>
-  :root { --base:#0E0F12; --surface:#16181D; --raised:#1E2128; --line:#2A2E37; --text:#E6E8EE; --muted:#9AA1B2; --accent:#F28C4B; --ink:#1A0F08; --working:#E8B44A; --needs:#6AA8FF; --done:#4ECB8F; color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--base); color: var(--text); font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
-  header { position: sticky; top: 0; display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); z-index: 2; }
-  .logo { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--ink); font-weight: 700; display: grid; place-items: center; }
-  header h1 { font-size: 16px; margin: 0; flex: 1; }
-  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-height: 44px; }
-  button.primary { background: var(--accent); color: var(--ink); border: 0; font-weight: 600; }
-  #list { padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 8px; }
-  .s { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; background: var(--surface); }
-  .s .n { flex: 1; } .s .p { font-size: 12px; color: var(--muted); }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.working { background: var(--working); } .dot.done { background: var(--done); }
-  .dot.needs { background: var(--needs); box-shadow: 0 0 0 4px rgba(106,168,255,.25); }
-  .dot.paused, .dot.idle { background: transparent; border: 2px solid var(--muted); }
-  .st { font-size: 12px; color: var(--muted); } .st.needs { color: var(--needs); font-weight: 600; }
-  #view { display: none; flex-direction: column; height: 100%; }
-  #view.on { display: flex; }
-  #termWrap { flex: 1; overflow: auto; padding: 8px; background: var(--base); }
+  /* The same tokens as the desktop window (style.css); light or dark follows the phone. */
+  @font-face { font-family: "Inter Variable"; src: url("/inter.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; }
+  :root {
+    --base: #151417; --surface: #1B1A1E; --raised: #242328; --term: #111013; --line: #2A292E; --line-strong: #3A3940;
+    --text: #F2F1F3; --text-2: #B2B0B7; --faint: #8D8B92; --accent: #4E8EF7; --needs: #FF6363; --done: #3FBF6F; --idle: #5C5A61; --error: #FF6B60;
+    --mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, monospace; color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --base: #FFFFFF; --surface: #F7F6F8; --raised: #FFFFFF; --term: #FFFFFF; --line: #E6E4E8; --line-strong: #D3D1D6;
+      --text: #1D1C20; --text-2: #45434A; --faint: #6A6870; --accent: #2F6FE4; --needs: #E5484D; --done: #1E9E50; --idle: #8E8C93; --error: #CD2B31; color-scheme: light; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--base); color: var(--text); font: 15px/1.45 "Inter Variable", system-ui, "Segoe UI", sans-serif; }
+  button { font: inherit; font-weight: 500; color: inherit; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); touch-action: manipulation; }
+  button:active { filter: brightness(1.15); }
+  button:disabled { opacity: .5; }
+  button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; width: 20px; height: 20px; flex: none; }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: env(safe-area-inset-top) 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+  header img { width: 26px; height: 26px; border-radius: 7px; }
+  h1 { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  h2 { margin: 22px 0 8px; font-size: 13px; font-weight: 600; color: var(--faint); }
+  h2:first-child { margin-top: 14px; }
+  .icon { width: 44px; padding: 0; margin-left: -10px; border: 0; background: none; display: grid; place-items: center; }
+  .lims { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  main { max-width: 640px; margin: 0 auto; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+  .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-weight: 400; }
+  .lab { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .lab b { font-weight: 600; } .lab b, .lab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lab span, .when { font-size: 13px; color: var(--faint); }
+  .tile { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: #fff; background: var(--idle); flex: none; }
+  .tile svg { width: 15px; height: 15px; stroke-width: 2.2; }
+  .tile.needs { background: var(--needs); } .tile.working { background: var(--accent); } .tile.done { background: var(--done); }
+  .need { padding: 4px 14px 14px; margin-bottom: 10px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); }
+  .need .row { border: 0; }
+  .what { margin: 0 0 6px; font-size: 13.5px; color: var(--text-2); }
+  .detail { margin: 0 0 12px; max-height: 38vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--term); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .detail .add { color: var(--done); } .detail .del { color: var(--error); }
+  .q { margin: 0 0 12px; font-weight: 500; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; } .acts button { flex: 1 1 auto; }
+  .acts.stack { flex-direction: column; }
+  .acts.stack button { text-align: left; padding: 10px 14px; } .acts small { display: block; font-weight: 400; color: var(--text-2); }
+  .empty { padding: 40px 0; text-align: center; color: var(--text-2); }
+  #view { height: 100dvh; display: flex; flex-direction: column; }
+  #vstatus { font-size: 13px; color: var(--faint); white-space: nowrap; } #vstatus.needs { color: var(--needs); font-weight: 500; }
+  #mode { min-height: 36px; padding: 0 12px; font-size: 13px; }
+  #text { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 12px 16px; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--term); }
+  #termWrap { flex: 1; min-height: 0; overflow: auto; padding: 8px; background: #111013; }
   #term { transform-origin: top left; }
-  #text { flex: 1; overflow: auto; margin: 0; padding: 12px 14px; font: 13px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: #D4D8E1; }
-  body.textmode #termWrap { position: absolute; left: -10000px; top: 0; width: 2000px; height: 800px; overflow: hidden; }
+  /* Text mode reads the lines of a full-width terminal that runs off-screen. */
+  body.textmode #termWrap { position: fixed; left: -10000px; top: 0; width: 2000px; height: 800px; overflow: hidden; }
   body:not(.textmode) #text { display: none; }
-  #mode { font-size: 13px; padding: 6px 10px; min-height: 36px; }
-  #bar { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-  #keys { display: flex; gap: 6px; overflow-x: auto; }
-  #keys button { min-width: 48px; padding: 8px 10px; }
-  #send { display: flex; gap: 8px; }
-  #send input { flex: 1; min-width: 0; background: var(--base); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
-  .note { color: var(--muted); font-size: 13px; padding: 0 16px; }
-  #readonly { display: none; text-align: center; color: var(--muted); font-size: 13px; }
+  #vneed { padding: 12px 16px 4px; background: var(--surface); border-top: 1px solid var(--line); }
+  #vneed .detail { max-height: 24vh; }
+  #bar { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+  #vneed:not([hidden]) + #bar { border-top: 0; }
+  #keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  #keys button { min-width: 46px; padding: 0 10px; flex: none; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; font: 16px "Inter Variable", system-ui, sans-serif; color: var(--text); background: var(--base); border: 1px solid var(--line-strong); border-radius: 9px; }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 5; padding: 12px 16px; border-radius: 10px; background: var(--text); color: var(--base); text-align: center; }
+  @media (prefers-reduced-motion: no-preference) { button { transition: filter .15s; } }
 </style>
 </head>
-<body>
+<body class="textmode">
   <div id="home">
-    <header><div class="logo">m</div><h1>Sessions</h1></header>
-    <p class="note" id="hint">Tap a session to watch it. Blue means it needs you.</p>
-    <div id="list"></div>
+    <header><img src="/icon.png" alt=""><h1>Tando</h1><span id="lims" class="lims"></span></header>
+    <main id="list"></main>
   </div>
 
-  <div id="view">
-    <header><button id="back" aria-label="Back">←</button><h1 id="title"></h1><span id="vstatus" class="st"></span><button id="mode" title="Switch between readable text and the exact terminal screen">Screen</button></header>
-    <pre id="text"></pre>
+  <div id="view" hidden>
+    <header>
+      <button id="back" class="icon" aria-label="All sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <h1 id="title"></h1><span id="vstatus"></span><button id="mode">Screen</button>
+    </header>
+    <pre id="text" tabindex="0" aria-label="Terminal text"></pre>
     <div id="termWrap"><div id="term"></div></div>
+    <div id="vneed" hidden></div>
     <div id="bar">
-      <div id="readonly">Read-only link: you can watch, not type.</div>
       <div id="keys">
         <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
         <button data-key="enter">Enter</button><button data-key="esc">Esc</button>
-        <button data-key="up">↑</button><button data-key="down">↓</button><button data-key="ctrlc">Ctrl+C</button>
+        <button data-key="up" aria-label="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+        <button data-key="down" aria-label="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+        <button data-key="ctrlc">Ctrl C</button>
       </div>
-      <form id="send"><input id="msg" placeholder="Type to Claude…" autocomplete="off"><button class="primary">Send</button></form>
+      <form id="send"><input id="msg" placeholder="Message Claude" aria-label="Message Claude" autocomplete="off" enterkeyhint="send"><button class="primary">Send</button></form>
     </div>
   </div>
+  <div id="toast" role="status" hidden></div>
 
 <script src="/xterm.js"></script>
 <script>
   const share = location.pathname.startsWith('/s/') ? location.pathname.slice(3) : '';
-  const q = (p) => share ? p + (p.includes('?') ? '&' : '?') + 's=' + share : p;
+  const q = (p) => (share ? p + (p.includes('?') ? '&' : '?') + 's=' + share : p);
   const $ = (s) => document.querySelector(s);
-  const LABEL = { working: 'working', needs: 'needs you', done: 'done', idle: 'idle', paused: 'not running' };
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(Boolean)); return n; };
+  const LABEL = { working: 'Working', needs: 'Needs you', done: 'Done', idle: 'Idle', paused: 'Not running' };
+  const ICON = { needs: 'M12 7v6M12 17v.5', working: 'M8 9l3 3-3 3M13 15h4', done: 'M6 12l4 4 8-8', idle: 'M8 12h8', paused: 'M10 8v8M14 8v8' }; // fixed strings, never user text
   let me = { full: false }, sessions = [], current = null, es = null, term = null;
+  let changedAt = 0, signature = '';
 
-  async function load() {
-    me = await (await fetch(q('/api/me'))).json();
-    sessions = await (await fetch(q('/api/sessions'))).json();
-    if (me.session) return open(me.session);
-    render();
+  let toastTimer;
+  function toast(msg) { $('#toast').textContent = msg; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 3500); }
+  const get = async (p) => { const r = await fetch(q(p)); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+  async function post(path, body) {
+    try {
+      const r = await fetch(q(path), { method: 'POST', headers: { 'content-type': 'application/json', 'x-meta': '1' }, body: JSON.stringify(body) });
+      if (!r.ok) toast((await r.json()).error || 'That didn\'t work');
+      return r.ok;
+    } catch { toast('Can\'t reach Tando. Is the PC awake and on this Wi-Fi?'); return false; }
   }
+
+  // ---------- sessions
+
+  const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return !t || m < 1 ? '' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'; };
+  const tile = (s) => { const t = el('span', { className: 'tile ' + s.status }); t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + (ICON[s.status] || ICON.idle) + '"/></svg>'; return t; };
+  function row(s) {
+    const r = el('button', { className: 'row' }, tile(s),
+      el('span', { className: 'lab' }, el('b', { textContent: s.name }), el('span', { textContent: [s.project, s.status === 'done' && s.message].filter(Boolean).join(' · ') })),
+      el('span', { className: 'when', textContent: s.status === 'working' || s.status === 'done' ? ago(s.since) : s.status === 'paused' ? LABEL.paused : '' }));
+    r.onclick = () => open(s.id);
+    return r;
+  }
+
+  /** The request and the buttons that answer it. */
+  function request(s, inside) {
+    const r = s.request;
+    if (!r) return [el('p', { className: 'what', textContent: s.message || 'Waiting for you' })];
+    const send = async (body, all) => {
+      if (Date.now() - changedAt < 400) return; // the list moved under your finger
+      for (const b of all.children) b.disabled = true;
+      if (!await post('/api/answer/' + s.id, { request: r.id, ...body })) refresh();
+    };
+    const acts = el('div', { className: 'acts' });
+    const add = (label, body, cls = '', small = '') => { const b = el('button', { className: cls }, label, small && el('small', { textContent: small })); b.onclick = () => send(body, acts); acts.append(b); };
+    if (r.kind === 'plan') {
+      if (!inside) { const b = el('button', { className: 'primary', textContent: 'Read it and answer' }); b.onclick = () => open(s.id); acts.append(b); }
+      return [el('p', { className: 'what', textContent: 'Its plan is ready for your OK' + (inside ? '. Pick a number below.' : '') }), acts];
+    }
+    if (r.kind === 'question') {
+      if (r.options) { acts.classList.add('stack'); for (const o of r.options) add(o.label, { action: 'allow', option: o.label }, '', o.description); }
+      else if (!inside) { const b = el('button', { textContent: 'Open to answer' }); b.onclick = () => open(s.id); acts.append(b); }
+      return [el('p', { className: 'q', textContent: r.subject }), acts];
+    }
+    const d = el('pre', { className: 'detail' });
+    for (const line of r.detail.split('\n')) d.append(el('span', { className: r.verb !== 'edit' ? '' : line.startsWith('+ ') ? 'add' : line.startsWith('- ') ? 'del' : '', textContent: line + '\n' }));
+    add('Allow', { action: 'allow' }, 'primary');
+    if (r.always) add(r.always.label, { action: 'always' });
+    add('Deny', { action: 'deny' });
+    return [el('p', { className: 'what', textContent: 'Wants to ' + r.verb + (r.note ? ' · ' + r.note : '') }), d, acts];
+  }
+
   function render() {
-    $('#list').replaceChildren(...sessions.map((s) => {
-      const b = document.createElement('button');
-      b.className = 's';
-      b.innerHTML = '<span class="dot"></span><span class="n"></span><span class="st"></span>';
-      b.querySelector('.dot').classList.add(s.status);
-      b.querySelector('.n').textContent = s.name;
-      const p = document.createElement('div'); p.className = 'p'; p.textContent = s.project; b.querySelector('.n').append(p);
-      const st = b.querySelector('.st'); st.textContent = LABEL[s.status] || s.status; if (s.status === 'needs') st.classList.add('needs');
-      b.onclick = () => open(s.id);
-      return b;
-    }));
-    if (!sessions.length) $('#list').textContent = 'No sessions yet.';
+    const sig = sessions.map((s) => s.request?.id || '').join();
+    if (sig !== signature) { signature = sig; changedAt = Date.now(); }
+    const needs = sessions.filter((s) => s.status === 'needs');
+    document.title = needs.length ? `(${needs.length}) Tando` : 'Tando';
+    const out = [];
+    if (needs.length) out.push(el('h2', { textContent: 'Needs you' }), ...needs.map((s) => el('div', { className: 'need' }, row(s), ...request(s, false))));
+    for (const [title, of] of [['Working', ['working']], ['Done', ['done']], ['Idle', ['idle', 'paused']]]) {
+      const list = sessions.filter((s) => of.includes(s.status));
+      if (list.length) out.push(el('h2', { textContent: title }), ...list.map(row));
+    }
+    if (!out.length) out.push(el('p', { className: 'empty', textContent: 'No sessions yet. Start one in Tando on your PC.' }));
+    $('#list').replaceChildren(...out);
+    if (current) showCurrent();
   }
+  function showCurrent() {
+    const s = sessions.find((x) => x.id === current.id);
+    if (!s) return;
+    $('#title').textContent = s.name;
+    $('#vstatus').textContent = LABEL[s.status] || s.status;
+    $('#vstatus').className = s.status;
+    const show = me.full && s.status === 'needs' && !!s.request;
+    if (show && $('#vneed').dataset.id !== s.request.id) { $('#vneed').replaceChildren(...request(s, true)); $('#vneed').dataset.id = s.request.id; }
+    if (!show) $('#vneed').dataset.id = '';
+    $('#vneed').hidden = !show;
+  }
+
+  async function refresh() {
+    try { sessions = await get('/api/sessions'); render(); } catch { /* the event stream reconnects and calls this again */ }
+    if (me.full) try {
+      const l = await get('/api/limits');
+      $('#lims').textContent = [l.five_hour && `5h ${Math.round(l.five_hour.used)}%`, l.seven_day && `Week ${Math.round(l.seven_day.used)}%`].filter(Boolean).join('  ');
+    } catch { /* not known yet */ }
+  }
+
+  // ---------- one session
+
   function fit() {
-    if (!term) return;
+    const screen = term?.element?.querySelector('.xterm-screen');
+    if (!screen) return;
     const w = $('#termWrap').clientWidth - 16;
-    const natural = term.element.querySelector('.xterm-screen').offsetWidth || w;
-    $('#term').style.transform = `scale(${Math.min(1, w / natural)})`;
+    $('#term').style.transform = `scale(${Math.min(1, w / (screen.offsetWidth || w))})`;
   }
   function open(id) {
     current = sessions.find((s) => s.id === id) || { id, name: 'Session' };
-    $('#home').style.display = 'none';
-    $('#view').classList.add('on');
+    $('#home').hidden = true;
+    $('#view').hidden = false;
     $('#title').textContent = current.name;
-    $('#readonly').style.display = me.full ? 'none' : 'block';
-    $('#keys').style.display = me.full ? 'flex' : 'none';
-    $('#send').style.display = me.full ? 'flex' : 'none';
-    $('#back').style.display = me.session ? 'none' : '';
+    $('#bar').hidden = !me.full;
+    $('#back').hidden = !!me.session;
+    $('#text').textContent = '';
+    if (!me.session) history.pushState({ id }, ''); // the phone's back gesture returns to the list
     es?.close();
     term?.dispose();
-    term = new Terminal({ fontSize: 12, disableStdin: true, convertEol: false, scrollback: 5000, theme: { background: '#0E0F12', foreground: '#D4D8E1' } });
+    term = new Terminal({ fontSize: 12, disableStdin: true, scrollback: 5000, theme: { background: '#111013', foreground: '#DCDBDF' } });
     term.open($('#term'));
     es = new EventSource(q('/api/stream/' + id));
     es.addEventListener('init', (m) => {
       const d = JSON.parse(m.data);
+      term.reset(); // a reconnect sends the whole screen again
       term.resize(d.cols, d.rows);
       term.write(d.buffer, scheduleText);
-      setStatus(d.running ? d.status : 'paused');
       setTimeout(fit, 50);
     });
     es.addEventListener('data', (m) => term.write(JSON.parse(m.data), scheduleText));
     es.addEventListener('resize', (m) => { const d = JSON.parse(m.data); term.resize(d.cols, d.rows); setTimeout(fit, 50); });
+    showCurrent();
   }
-  // Text mode: the terminal runs off-screen at full width; we show its lines as wrapped,
-  // readable text. Screen mode shows the real terminal, scaled to fit.
+  function closeView() { es?.close(); current = null; $('#view').hidden = true; $('#home').hidden = false; refresh(); }
+  $('#back').onclick = () => history.back();
+  window.addEventListener('popstate', () => { if (current) closeView(); });
+
   let textTimer = null;
   function refreshText() {
     textTimer = null;
     if (!term || !document.body.classList.contains('textmode')) return;
     const buf = term.buffer.active;
     const lines = [];
-    // Collapse wide gaps (right-aligned status text) so lines wrap sensibly on a narrow screen.
-    for (let i = 0; i < buf.length; i++) {
-      lines.push((buf.getLine(i)?.translateToString(true) ?? '')
-        .replace(/(\S) {4,}(?=\S)/g, '$1   ')
-        .replace(/[─━═]{12,}/g, '────────────')); // full-width rules would wrap into several lines
-    }
+    // Collapse wide gaps and full-width rules, so lines wrap sensibly on a narrow screen.
+    for (let i = 0; i < buf.length; i++) lines.push((buf.getLine(i)?.translateToString(true) ?? '').replace(/(\S) {4,}(?=\S)/g, '$1   ').replace(/[─━═]{12,}/g, '────────────'));
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     const box = $('#text');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -141,33 +252,36 @@
     if (atBottom) box.scrollTop = box.scrollHeight;
   }
   const scheduleText = () => { textTimer ??= setTimeout(refreshText, 150); };
-  document.body.classList.add('textmode');
   $('#mode').onclick = () => {
     const text = document.body.classList.toggle('textmode');
     $('#mode').textContent = text ? 'Screen' : 'Text';
     if (text) refreshText(); else setTimeout(fit, 30);
   };
-
-  function setStatus(s) { $('#vstatus').textContent = LABEL[s] || s; $('#vstatus').className = 'st ' + s; }
-  async function input(body) {
-    const r = await fetch(q('/api/input/' + current.id), { method: 'POST', headers: { 'content-type': 'application/json', 'x-meta': '1' }, body: JSON.stringify(body) });
-    if (!r.ok) alert((await r.json()).error || 'failed');
-  }
-  $('#back').onclick = () => { es?.close(); $('#view').classList.remove('on'); $('#home').style.display = ''; load(); };
-  for (const b of document.querySelectorAll('#keys button')) b.onclick = () => input({ key: b.dataset.key });
-  $('#send').onsubmit = (e) => { e.preventDefault(); const t = $('#msg').value; if (!t) return; input({ text: t, submit: true }); $('#msg').value = ''; };
+  for (const b of document.querySelectorAll('#keys button')) b.onclick = () => post('/api/input/' + current.id, { key: b.dataset.key });
+  $('#send').onsubmit = async (e) => {
+    e.preventDefault();
+    const t = $('#msg').value;
+    if (t.trim() && await post('/api/input/' + current.id, { text: t, submit: true })) $('#msg').value = '';
+  };
   window.addEventListener('resize', fit);
-  if (!share) {
+
+  async function start() {
+    try { me = await get('/api/me'); } catch { $('#list').replaceChildren(el('p', { className: 'empty', textContent: 'Can\'t reach Tando. Check that phone access is on.' })); return; }
+    await refresh();
+    if (me.session) return open(me.session);
     const ev = new EventSource('/api/events');
+    ev.onopen = refresh; // also after a reconnect: catch up on what was missed
     ev.addEventListener('status', (m) => {
       const d = JSON.parse(m.data);
       const s = sessions.find((x) => x.id === d.id);
-      if (s) { s.status = d.status; render(); }
-      if (current?.id === d.id) setStatus(d.status);
+      if (!s) return refresh();
+      Object.assign(s, { status: d.status, message: d.message || '', request: d.request || null, since: Date.now() }, d.name ? { name: d.name } : {});
+      render();
       if (d.status === 'needs' && navigator.vibrate) navigator.vibrate(200);
     });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   }
-  load();
+  start();
 </script>
 </body>
 </html>

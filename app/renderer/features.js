@@ -5,13 +5,13 @@
 export function init(ctx) {
   const { S, api, $, el, toast, store } = ctx;
   let settings = { sound: true, sleepMinutes: 30 };
-  api.settings().then((s) => (settings = s));
 
   // ------------------------------------------------------------ generic picker (palette and friends)
 
-  let pick = null; // { items, sel, onPick }
-  function openPicker({ placeholder, items, onPick }) {
-    pick = { all: items, items, sel: 0, onPick };
+  let pick = null; // { all, items, sel, more?, fallback? }
+  /** more(q): extra rows once something is typed. fallback(q): a last row built from the text itself. */
+  function openPicker({ placeholder, items, more, fallback }) {
+    pick = { all: items, items, sel: 0, more, fallback };
     $('#paletteInput').placeholder = placeholder;
     $('#paletteInput').value = '';
     $('#palette').hidden = false;
@@ -19,25 +19,40 @@ export function init(ctx) {
     $('#paletteInput').focus();
   }
   function closePicker() { $('#palette').hidden = true; pick = null; S.sessions.get(S.active)?.term.focus(); }
+  /** 0 = no match. A match in the name beats one in the hint; "nis" finds "New isolated Claude session". */
+  function rank(it, q) {
+    if (!q) return 1;
+    const l = it.label.toLowerCase();
+    const i = l.indexOf(q);
+    if (i === 0) return 6;
+    if (i > 0) return /\W/.test(l[i - 1]) ? 5 : 4;
+    if (q.length > 1 && !q.includes(' ')) { let k = 0; for (const w of l.split(/\W+/)) if (w[0] === q[k]) k++; if (k === q.length) return 3; }
+    const words = q.split(/\s+/);
+    if (words.length > 1 && words.every((w) => l.includes(w))) return 3;
+    return (it.hint || '').toLowerCase().includes(q) ? 2 : 0;
+  }
   function renderPicker() {
     const q = $('#paletteInput').value.trim().toLowerCase();
-    // Matches in the name rank above matches only in the hint (e.g. "live preview" should
-    // pick "Live preview…", not "Edit this file" whose hint mentions a live preview).
-    const rank = (it) => (!q ? 1 : it.label.toLowerCase().startsWith(q) ? 3 : it.label.toLowerCase().includes(q) ? 2 : (it.hint || '').toLowerCase().includes(q) ? 1 : 0);
-    pick.items = pick.all.map((it, i) => ({ it, r: rank(it), i })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.it);
+    const found = pick.all.map((it, i) => ({ it, r: rank(it, q), i })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.it);
+    pick.items = [...found, ...(q && pick.more ? pick.more(q) : [])];
+    if (q && pick.fallback && !found.some((it) => it.label.toLowerCase() === q)) pick.items.push(pick.fallback($('#paletteInput').value));
     pick.sel = Math.min(pick.sel, Math.max(0, pick.items.length - 1));
-    $('#paletteList').replaceChildren(...pick.items.map((it, i) => {
+    let group = '';
+    $('#paletteList').replaceChildren(...pick.items.flatMap((it, i) => {
       const b = el('button', { className: 'qrow' + (i === pick.sel ? ' sel' : '') },
+        it.icon ? it.icon() : null,
         el('span', { className: 'qn', textContent: it.label }),
         it.hint ? el('span', { className: 'qd', textContent: it.hint }) : null,
         it.key ? el('kbd', { textContent: it.key, style: 'margin-left:auto' }) : null);
       b.onclick = () => choose(it);
-      return b;
+      const head = it.group && it.group !== group ? el('div', { className: 'qgroup', textContent: it.group }) : null;
+      group = it.group || group;
+      return [head, b].filter(Boolean);
     }));
     if (!pick.items.length) $('#paletteList').append(el('div', { className: 'qrow muted', textContent: 'Nothing matches' }));
     $('#paletteList').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
-  function choose(it) { const p = pick; closePicker(); (it.run || (() => p.onPick?.(it)))(); }
+  function choose(it) { closePicker(); it.run(); }
   $('#paletteInput').oninput = () => { pick.sel = 0; renderPicker(); };
   $('#palette').onclick = (e) => { if (e.target === $('#palette')) closePicker(); };
 
@@ -66,7 +81,7 @@ export function init(ctx) {
       { label: 'Night queue', run: ctx.openQueue },
       { label: 'Ports opened by your terminals', run: openPorts },
       { label: 'Run a package.json script…', run: pickScript },
-      { label: 'Toggle files panel', key: 'Ctrl B', run: () => ctx.toggleSidebar() },
+      { label: 'Show or hide the sidebar', key: 'Ctrl B', run: () => ctx.toggleSidebar() },
       { label: 'Focus mode (terminal only)', key: 'F11', run: toggleFocus },
       { label: settings.sound ? 'Turn sound cues off' : 'Turn sound cues on', run: () => setSetting({ sound: !settings.sound }) },
       { label: `Sleep idle tabs after… (now ${settings.sleepMinutes ? settings.sleepMinutes + ' min' : 'never'})`, run: pickSleep },
@@ -87,7 +102,21 @@ export function init(ctx) {
     }
     return cmds;
   }
-  const openPalette = () => openPicker({ placeholder: 'Type a command', items: commands() });
+  /** Ctrl+K: sessions first, then commands (the ones you use most recently on top), then files as you type. */
+  function openPalette() {
+    const used = store.get('meta.recentCommands', []);
+    const at = (c) => { const i = used.indexOf(c.label); return i < 0 ? 99 : i; };
+    const remember = (c) => ({ ...c, group: 'Commands', run: () => { store.set('meta.recentCommands', [c.label, ...used.filter((x) => x !== c.label)].slice(0, 8)); c.run(); } });
+    const sessions = [...S.sessions.values()].filter((s) => s.info.id !== S.active)
+      .sort((a, b) => (b.info.status === 'needs') - (a.info.status === 'needs'))
+      .map((s) => ({ group: 'Sessions', label: s.info.name, hint: `${ctx.base(s.info.project)} · ${s.info.request?.label || s.info.status || 'paused'}`, icon: () => ctx.tile(s, true), run: () => ctx.goTo(s.info.id) }));
+    openPicker({
+      placeholder: 'Search sessions, files and commands',
+      items: [...sessions, ...commands().map((c, i) => ({ c, i })).sort((a, b) => at(a.c) - at(b.c) || a.i - b.i).map((x) => remember(x.c))],
+      more: (q) => S.files.map((p) => ({ p, s: ctx.score(q, p) })).filter((x) => x.s > 20).sort((a, b) => b.s - a.s).slice(0, 8)
+        .map(({ p }) => ({ group: 'Files', label: ctx.base(p), hint: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', run: () => ctx.openFile(p) })),
+    });
+  }
 
   async function setSetting(patch) { settings = { ...settings, ...(await api.setSettings(patch)) }; toast('Saved'); }
   function pickSleep() {
@@ -198,7 +227,7 @@ export function init(ctx) {
   function showErrorBar(s) {
     s.el.querySelector('.errbar')?.remove();
     const fix = el('button', { className: 'primary', textContent: 'Fix with Claude' });
-    const close = el('button', { className: 'icon', textContent: '✕', 'aria-label': 'Dismiss' });
+    const close = el('button', { className: 'icon icon-btn', ariaLabel: 'Dismiss', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>' });
     const bar = el('div', { className: 'errbar' }, el('span', { textContent: 'Looks like that command failed.' }), fix, close);
     close.onclick = () => bar.remove();
     fix.onclick = () => {
@@ -230,7 +259,7 @@ export function init(ctx) {
     const list = S.project ? await api.scripts() : [];
     $('#scriptsSection').hidden = !list.length;
     box.replaceChildren(...list.slice(0, 8).map((x) => {
-      const b = el('button', { className: 'chipbtn', textContent: '▶ ' + x.name, title: x.cmd });
+      const b = el('button', { className: 'chipbtn', textContent: x.name, title: x.cmd });
       b.onclick = () => runScript(x.name);
       return b;
     }));
@@ -249,7 +278,7 @@ export function init(ctx) {
       open.onclick = () => api.openExternal(`http://localhost:${p.port}`);
       const stop = el('button', { className: 'ghost small danger', textContent: 'Stop' });
       stop.onclick = async () => {
-        if (!confirm(`Stop ${p.name} (pid ${p.pid}) on port ${p.port}?`)) return;
+        if (!await ctx.sure({ title: `Stop ${p.name} on port ${p.port}?`, body: `Process ${p.pid}, started from ${p.session}.`, ok: 'Stop', danger: true })) return;
         try { await api.killPort(p.pid); toast('Stopped'); renderPorts(); } catch (e) { toast(e.message); }
       };
       return el('div', { className: 'port-row' },
@@ -279,7 +308,8 @@ export function init(ctx) {
       if (action === 'apply') {
         const info = await api.isolatedInfo(s.info.id);
         if (!info?.files.length) return toast('No changes on this branch yet');
-        if (!confirm(`Apply ${info.files.length} changed file(s) from ${info.branch} to your working tree? The tab closes and the branch is removed.`)) return;
+        const n = info.files.length;
+        if (!await ctx.sure({ title: `Apply ${n} changed file${n === 1 ? '' : 's'} to your working tree?`, body: `They come from ${info.branch}. The tab closes and the branch is removed.`, ok: 'Apply' })) return;
         await api.isolatedApply(s.info.id);
         ctx.dropSession(s.info.id);
         toast('Applied. Changes are staged: review in Source control and commit.');
@@ -288,7 +318,7 @@ export function init(ctx) {
         const url = await api.isolatedPr(s.info.id);
         toast('Pull request opened: ' + url);
       } else if (action === 'discard') {
-        if (!confirm(`Discard ${s.info.isolated.branch} and everything Claude did on it?`)) return;
+        if (!await ctx.sure({ title: `Discard ${s.info.isolated.branch}?`, body: 'Everything Claude did on this branch is deleted.', ok: 'Discard', danger: true })) return;
         await api.isolatedDiscard(s.info.id);
         ctx.dropSession(s.info.id);
         toast('Discarded');
@@ -349,6 +379,7 @@ export function init(ctx) {
     isolatedAction,
     askAboutReaderSelection,
     openInCode,
+    settingsChanged: (v) => { settings = v; },
     status(id, status, prev) {
       if (prev === status) return;
       const watching = document.hasFocus() && id === S.active;

@@ -3,12 +3,22 @@ import { init as initFeatures } from './features.js';
 import { init as initContent } from './content.js';
 import { init as initDevtools } from './devtools.js';
 import { init as initExtras } from './extras.js';
+import { init as initRequests } from './requests.js';
+import { init as initReview } from './review.js';
+import { init as initGit } from './git.js';
+import { init as initSettings } from './settings.js';
+import { init as initTerminal } from './terminal.js';
 
 const api = window.meta;
 let F = null; // feature hooks from features.js, set in boot()
 let C = null; // content hooks from content.js (editing, themes, notes…), set in boot()
 let D = null; // dev tooling hooks from devtools.js (permissions, CI, pins…), set in boot()
 let X = null; // extras.js: phone, preview, watch mode, voice, recap, learning, board
+let Q = null; // requests.js: what sessions ask for, and answering them
+let V = null; // review.js: diffs, reviewed marks, line comments
+let G = null; // git.js: source control
+let P = null; // settings.js
+let T = null; // terminal.js: find, links, text size
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
@@ -29,19 +39,61 @@ const S = {
   changed: new Map(), // path -> { kind: 'new'|'changed', at }
   open: null, // { path, mode, isMd, data }
   tokens: null,
+  limits: {}, // plan limits, as Claude Code reports them: { five_hour: { used, resetsAt, runsOutAt } }
 };
 const CHANGE_TTL = 30 * 60_000;
 
 let toastTimer;
-function toast(msg) {
+/** action: { label, run } adds a button, e.g. Undo. */
+function toast(msg, action) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.replaceChildren(el('span', { textContent: msg }));
+  if (action) {
+    const b = el('button', { textContent: action.label });
+    b.onclick = () => { t.hidden = true; action.run(); };
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), action ? 8000 : Math.max(3000, String(msg).length * 50));
 }
+
+/** Ask before something that can't be taken back. Resolves true or false. */
+function sure({ title, body = '', ok = 'OK', danger = false }) {
+  return new Promise((resolve) => {
+    const before = document.activeElement;
+    $('#askTitle').textContent = title;
+    $('#askField').replaceChildren(...(body ? [el('p', { className: 'ask-body', textContent: body })] : []));
+    $('#askOk').textContent = ok;
+    $('#askOk').classList.toggle('risky', danger);
+    $('#askModal').hidden = false;
+    const done = (v) => {
+      $('#askModal').hidden = true;
+      $('#askOk').classList.remove('risky');
+      $('#askModal').onkeydown = null;
+      before?.focus?.();
+      resolve(v);
+    };
+    $('#askOk').onclick = () => done(true);
+    $('#askCancel').onclick = () => done(false);
+    $('#askModal').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') done(false); };
+    (danger ? $('#askCancel') : $('#askOk')).focus();
+  });
+}
+
+/** "now", "4m", "3h", "2d" */
+function fmtAgo(at) {
+  const m = Math.floor((Date.now() - at) / 60_000);
+  return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+const clock = (at) => {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+};
 const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n));
 const base = (p) => p.split(/[\\/]/).pop();
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const STATUS_LABEL = { working: 'working', needs: 'needs you', done: 'done', idle: 'idle', paused: 'paused' };
 
 // =============================================================== terminals
@@ -57,7 +109,8 @@ const THEME = {
 function isAppShortcut(e) {
   if (!e.ctrlKey || e.altKey) return false;
   const k = e.key.toLowerCase();
-  if (e.shiftKey) return ['t', 'w', 'f', 'g', 'p', 'h', 'i', ' '].includes(k);
+  if (e.shiftKey) return ['t', 'w', 'f', 'g', 'p', 'h', 'i', 'y', 'n', ' ', 'tab'].includes(k) || k === '+';
+  if (['=', '+', '-', '0', 'f', ','].includes(k)) return true;
   return k === 't' || k === 'p' || k === 'b' || k === 'k' || k === 'j' || k === '\\' || k === 'tab' || /^[1-9]$/.test(k);
 }
 
@@ -85,6 +138,7 @@ function makeTerm(info) {
   });
   const s = { info, term, fit, el: node, attached: false, attaching: null };
   S.sessions.set(info.id, s);
+  T.setup(s);
   F.termCreated(s);
   return s;
 }
@@ -95,11 +149,11 @@ async function attach(s) {
   s.attaching = (async () => {
     if (!s.term.element) s.term.open(s.el);
     try { s.fit.fit(); } catch { /* not visible yet */ }
-    const { buffer, status } = await api.attach(s.info.id, s.term.cols, s.term.rows);
+    const { buffer, ...now } = await api.attach(s.info.id, s.term.cols, s.term.rows);
     s.term.write(buffer);
     s.attached = true;
     s.info.running = true;
-    s.info.status = status;
+    Object.assign(s.info, now); // status, message, request, meta, since
     s.term.onData((d) => api.write(s.info.id, d));
     s.term.onResize(({ cols, rows }) => api.resize(s.info.id, cols, rows));
     new ResizeObserver(() => { if (!s.el.hidden) try { s.fit.fit(); } catch { /* ignore */ } }).observe(s.el);
@@ -112,6 +166,7 @@ async function activate(id) {
   const s = S.sessions.get(id);
   if (!s) return;
   if (S.compare && !S.compare.includes(id)) C.stopCompare();
+  if (S.active !== id) T.closeFind(false);
   S.active = id;
   api.setActive(id);
   for (const x of S.sessions.values()) x.el.hidden = x !== s;
@@ -148,7 +203,8 @@ async function closeSession(id, keepBranch = false) {
   if (!s) return;
   if (s.info.isolated && !keepBranch) return F.closeIsolated(s);
   const running = s.info.running && s.info.status !== 'paused';
-  if (running && !keepBranch && !confirm(`Close "${s.info.name}"? ${s.info.kind === 'claude' ? 'You can resume the conversation later with claude --resume.' : ''}`)) return;
+  const busy = running && (s.info.kind === 'shell' || ['working', 'needs'].includes(s.info.status));
+  if (busy && !keepBranch && !await sure({ title: `Close "${s.info.name}"?`, body: s.info.kind === 'claude' ? 'Claude is in the middle of something. You can pick the conversation up again from Search, under Past chats.' : 'Anything running in this terminal stops.', ok: 'Close' })) return;
   await api.closeSession(id);
   dropSession(id);
 }
@@ -157,6 +213,7 @@ async function closeSession(id, keepBranch = false) {
 function dropSession(id) {
   const s = S.sessions.get(id);
   if (!s) return;
+  V.dropSession(id);
   s.term.dispose();
   s.el.remove();
   S.sessions.delete(id);
@@ -166,6 +223,15 @@ function dropSession(id) {
     if (next) activate(next.info.id);
   }
   renderSessions();
+}
+
+/** Bring a session to the front, switching project if needed. */
+async function goTo(id) {
+  const s = S.sessions.get(id);
+  if (!s) return;
+  if (s.info.project !== S.project) await enterProject(s.info.project);
+  if (S.active !== id || !s.attached) await activate(id);
+  else s.term.focus();
 }
 
 function projectSessions() {
@@ -198,36 +264,38 @@ const ICON = {
   shell: '<path d="M6 9l3 3-3 3M12 15h6"/>',
   branch: '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7c0 6-12 4-12 10"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 const statusOf = (s) => s.info.status || 'paused';
-const isPermission = (s) => statusOf(s) === 'needs' && /permission|approve|allow/i.test(s.info.statusMsg || '');
 function tile(s, small = false) {
   const st = statusOf(s);
   const k = st === 'needs' || st === 'done' || st === 'paused' ? st : s.info.kind === 'shell' ? 'shell' : st === 'working' ? 'working' : 'idle';
   return el('span', { className: `tile ${st}${small ? ' sm' : ''}`, innerHTML: svg(k) });
 }
-/** "opus" -> "Opus", "ollama:glm-5.2:cloud" -> "glm-5.2 ☁" (open-source via Ollama). */
+/** "opus" -> "Opus", "ollama:glm-5.2:cloud" -> "glm-5.2 (cloud)" (open-source via Ollama). */
 function modelLabel(m) {
   if (!m) return '';
-  if (m.startsWith('ollama:')) return m.slice(7).replace(/[-:]cloud$/, ' ☁');
+  if (m.startsWith('ollama:')) return m.slice(7).replace(/[-:]cloud$/, ' (cloud)');
   return m.replace(/^./, (c) => c.toUpperCase());
 }
 
 function rowMeta(s) {
   const st = statusOf(s);
-  if (st === 'needs') return isPermission(s) ? 'permission' : 'waiting';
-  if (st === 'working') return modelLabel(s.info.model) || 'working';
   if (st === 'paused') return s.info.asleep ? 'asleep' : 'paused';
-  return st === 'done' ? 'done' : s.info.kind === 'shell' ? 'shell' : 'idle';
+  return Q.rowMeta(s) || (st === 'idle' && s.info.kind === 'shell' ? 'shell' : st);
 }
+const modelOf = (s) => (s.info.model.startsWith?.('ollama:') ? modelLabel(s.info.model) : s.info.meta?.modelName || modelLabel(s.info.model));
+/** Rows are rebuilt on every update; don't pull a field out from under someone typing in it. */
+const typingIn = (sel) => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !!document.activeElement.closest(sel);
 
 function renderHead() {
   const s = S.sessions.get(S.active);
   const head = $('#sessHead');
   head.hidden = !s;
-  if (!s) return;
+  if (!s || typingIn('#sessHead')) return;
   const st = statusOf(s);
+  const ctxUsed = s.info.meta?.context;
   const nm = el('span', { className: 'nm', textContent: s.info.name, title: 'Double-click to rename' });
   nm.ondblclick = () => startRename(s, nm);
   const close = el('button', { className: 'icon icon-btn', title: 'Close session (Ctrl+Shift+W)', 'aria-label': 'Close session', innerHTML: svg('close') });
@@ -235,9 +303,10 @@ function renderHead() {
   head.replaceChildren(...[
     tile(s, true), nm,
     el('span', { className: 'pj', textContent: base(s.info.project) }),
-    s.info.kind === 'claude' ? el('span', { className: 'chip', textContent: modelLabel(s.info.model) || 'default model', title: s.info.model || '' }) : el('span', { className: 'chip', textContent: 'PowerShell' }),
+    s.info.kind === 'claude' ? el('span', { className: 'chip', textContent: modelOf(s) || 'Default model', title: s.info.meta?.modelId || s.info.model || '' }) : el('span', { className: 'chip', textContent: 'PowerShell' }),
     s.info.isolated ? el('span', { className: 'chip br', title: 'Runs on its own branch and worktree', innerHTML: svg('branch') }, s.info.isolated.branch) : null,
-    el('span', { className: 'st ' + st, textContent: st === 'needs' ? (isPermission(s) ? 'Needs your permission' : 'Waiting for you') : STATUS_LABEL[st] }),
+    ctxUsed != null ? el('span', { className: 'chip ctx' + (ctxUsed >= 80 ? ' high' : ''), title: `${ctxUsed}% of the context window is used.${ctxUsed >= 80 ? ' Claude compacts the conversation when it fills up; /compact does it now.' : ''}` }, `${Math.round(ctxUsed)}% context`) : null,
+    el('span', { className: 'st ' + st, textContent: st === 'needs' ? Q.headText(s) : STATUS_LABEL[st] }),
     close].filter(Boolean));
   head.oncontextmenu = (e) => { e.preventDefault(); tabMenu(s, e.clientX, e.clientY, nm); };
 }
@@ -249,55 +318,29 @@ function renderInspector() {
   const st = statusOf(s);
   const tok = S.tokens?.bySession?.[s.info.claudeId];
   const pipColor = { needs: 'var(--needs)', working: 'var(--working)', done: 'var(--done)' }[st] || 'var(--idle)';
-  const branch = s.info.isolated?.branch || (gitState?.repo ? gitState.branch : '');
+  const branch = s.info.isolated?.branch || G.branch();
   const rows = [
     ['Status', el('span', { className: 'v' }, el('span', { className: 'pip', style: `background:${pipColor}` }), st === 'needs' ? 'Needs you' : STATUS_LABEL[st].replace(/^./, (c) => c.toUpperCase()))],
     ['Project', base(s.info.project)],
     ['Kind', s.info.kind === 'claude' ? 'Claude Code' : 'PowerShell'],
-    s.info.kind === 'claude' ? ['Model', s.info.model ? modelLabel(s.info.model) + (s.info.model.startsWith('ollama:') ? ' (Ollama)' : '') : 'Default'] : null,
+    s.info.kind === 'claude' ? ['Model', (modelOf(s) || 'Default') + (s.info.model.startsWith('ollama:') ? ' via Ollama' : '')] : null,
+    s.info.meta?.context != null ? ['Context used', `${Math.round(s.info.meta.context)}%${s.info.meta.contextSize ? ` of ${fmt(s.info.meta.contextSize)}` : ''}`] : null,
     branch ? ['Branch', branch + (s.info.isolated ? ' (own worktree)' : '')] : null,
     tok ? ['Tokens', fmt(tok.total)] : null,
   ].filter(Boolean);
   box.replaceChildren(...rows.map(([k, v]) => el('div', { className: 'irow' }, el('span', { className: 'k', textContent: k }), typeof v === 'string' ? el('span', { className: 'v', textContent: v, title: v }) : v)));
 }
 
-function renderFooter() {
-  const all = [...S.sessions.values()];
-  const needing = all.filter((s) => statusOf(s) === 'needs');
-  const s = S.sessions.get(S.active);
-  const activeNeeds = s && statusOf(s) === 'needs';
-  const perm = s && isPermission(s);
-  for (const id of ['#actAllow', '#actAlways', '#actDeny']) $(id).hidden = !perm;
-  $('#actNext').hidden = !needing.some((x) => x.info.id !== S.active);
-  $('#actSep').hidden = !perm;
-  const who = $('#sbNeeds');
-  if (activeNeeds) {
-    const msg = (s.info.statusMsg || '').replace(/^Claude\s+/i, '');
-    // replaceChildren turns a null argument into the text "null", so drop the optional part instead.
-    who.replaceChildren(...[tile(s, true), el('span', { textContent: `${s.info.name} ${perm ? 'needs your permission' : 'is waiting for you'}` }), msg && !perm ? el('span', { className: 'msg', textContent: `· ${msg}` }) : null].filter(Boolean));
-  } else if (needing.length) {
-    who.replaceChildren(tile(needing[0], true), el('span', { textContent: needing.length === 1 ? `${needing[0].info.name} needs you` : `${needing.length} sessions need you` }));
-  } else who.replaceChildren();
-}
-
 function nextNeeding() {
   const list = [...S.sessions.values()].filter((s) => statusOf(s) === 'needs');
   if (!list.length) return toast('Nothing is waiting for you');
   const i = list.findIndex((s) => s.info.id === S.active);
-  const n = list[(i + 1) % list.length];
-  if (n.info.project !== S.project) enterProject(n.info.project).then(() => activate(n.info.id));
-  else activate(n.info.id);
-}
-
-function answer(keys) {
-  const s = S.sessions.get(S.active);
-  if (!s || !isPermission(s)) return;
-  api.write(s.info.id, keys);
-  s.term.focus();
+  goTo(list[(i + 1) % list.length].info.id);
 }
 
 function renderSessions() {
   const list = projectSessions();
+  Q.track();
 
   // Every project's sessions in one source list, grouped by what each needs from you.
   // This project's sessions sort first inside each group. Clicking another project's
@@ -306,7 +349,7 @@ function renderSessions() {
   const groupOf = (s) => { const st = statusOf(s); return st === 'needs' || st === 'working' || st === 'done' ? st : 'rest'; };
   const order = [...S.sessions.values()].sort((a, b) => (a.info.project === S.project ? 0 : 1) - (b.info.project === S.project ? 0 : 1));
   const multi = new Set(order.map((s) => s.info.project)).size > 1;
-  $('#sessionList').replaceChildren(...GROUPS.flatMap(([g, label]) => {
+  if (!typingIn('#sessionList')) $('#sessionList').replaceChildren(...GROUPS.flatMap(([g, label]) => {
     const items = order.filter((s) => groupOf(s) === g);
     if (!items.length) return [];
     return [
@@ -314,6 +357,7 @@ function renderSessions() {
       ...items.map((s) => {
         const st = statusOf(s);
         const idx = list.indexOf(s);
+        const sub = [multi && base(s.info.project), s.info.isolated && 'own branch', Q.rowText(s)].filter(Boolean).join(' · ');
         const r = el('button', {
           className: `srow ${st}` + (s.info.id === S.active ? ' on' : ''),
           title: `${s.info.name} · ${base(s.info.project)} · ${rowMeta(s)}${idx >= 0 && idx < 9 ? ` · Ctrl+${idx + 1}` : ''}`,
@@ -321,30 +365,31 @@ function renderSessions() {
         tile(s),
         el('span', { className: 'lab' },
           el('span', { className: 'nm', textContent: s.info.name }),
-          multi || s.info.isolated ? el('span', { className: 'pj', textContent: base(s.info.project) + (s.info.isolated ? ' · own branch' : '') }) : null),
+          sub ? el('span', { className: 'pj', textContent: sub }) : null),
         el('span', { className: 'r', textContent: rowMeta(s) }));
-        r.onclick = () => (s.info.project === S.project ? activate(s.info.id) : enterProject(s.info.project).then(() => activate(s.info.id)));
+        r.onclick = () => goTo(s.info.id);
         r.ondblclick = () => s.info.project === S.project && startRename(s, r.querySelector('.nm'));
         r.oncontextmenu = (e) => { e.preventDefault(); tabMenu(s, e.clientX, e.clientY, r.querySelector('.nm')); };
-        return r;
+        if (!s.info.request || s.info.id === S.active) return r;
+        return el('div', { className: 'sneed' }, r, Q.card(s));
       }),
     ];
   }));
-  if (!S.sessions.size) $('#sessionList').append(el('div', { className: 'empty-list', textContent: 'No sessions yet. Ctrl+T starts one.' }));
+  if (!S.sessions.size) $('#sessionList').replaceChildren(el('div', { className: 'empty-list', textContent: 'No sessions yet. Ctrl+T starts one.' }));
   $('#noSession').hidden = list.length > 0 && !!S.active;
   if (!S.active || !S.sessions.has(S.active)) for (const x of S.sessions.values()) x.el.hidden = true;
 
   const all = [...S.sessions.values()];
   const here = all.filter((s) => s.info.project === S.project);
   const needs = all.filter((s) => s.info.status === 'needs').length; // counts every project: you want to know
-  const busy = here.filter((s) => s.info.status === 'working' || s.info.status === 'needs').length;
+  const busy = here.filter((s) => s.info.status === 'working').length;
   $('#sbSessions').textContent = `${here.length} session${here.length === 1 ? '' : 's'} open${busy ? ` · ${busy} working` : ''}`;
   $('#needsBadge').textContent = String(needs);
   $('#needsBadge').hidden = !needs;
   document.title = needs ? `(${needs}) Tando` : 'Tando';
   renderHead();
   renderInspector();
-  renderFooter();
+  Q.renderFooter();
 }
 
 // =============================================================== files
@@ -452,7 +497,7 @@ function loadMonaco() {
       m.editor.defineTheme('meta', {
         base: 'vs-dark', inherit: true, rules: [],
         colors: {
-          'editor.background': '#16181D', 'editorLineNumber.foreground': '#5C6474', 'editor.lineHighlightBackground': '#1E2128',
+          'editor.background': '#151417', 'editorGutter.background': '#151417', 'editorLineNumber.foreground': '#8D8B92', 'editor.lineHighlightBackground': '#1B1A1E',
           'diffEditor.insertedLineBackground': '#4ECB8F14', 'diffEditor.insertedTextBackground': '#4ECB8F30',
           'diffEditor.removedLineBackground': '#F06A6A14', 'diffEditor.removedTextBackground': '#F06A6A30',
           'diffEditorGutter.insertedLineBackground': '#4ECB8F22', 'diffEditorGutter.removedLineBackground': '#F06A6A22',
@@ -472,7 +517,7 @@ function loadMonaco() {
   return monacoReady;
 }
 
-function langFor(p) {
+function langFor(p) { // file name -> Monaco language
   const ext = (p.split('.').pop() || '').toLowerCase();
   const map = { ts: 'typescript', tsx: 'typescript', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', json: 'json', md: 'markdown', css: 'css', html: 'html', py: 'python', ps1: 'powershell', sh: 'shell', yml: 'yaml', yaml: 'yaml', kt: 'kotlin', java: 'java', xml: 'xml', go: 'go', rs: 'rust', sql: 'sql', toml: 'ini', ini: 'ini', bat: 'bat', cs: 'csharp', cpp: 'cpp', c: 'c' };
   return map[ext] || 'plaintext';
@@ -480,7 +525,7 @@ function langFor(p) {
 
 /** The reader shows one pane at a time. Files: md | code | diff. Panels: the rest. */
 const PANES = { md: '#mdView', code: '#codeView', diff: '#diffView', queue: '#queueView', search: '#searchView', git: '#gitView', timeline: '#timelineView', snippets: '#snippetsView', ports: '#portsView', notes: '#notesView', perms: '#permsView', docs: '#docsView', hooks: '#hooksView',
-  phone: '#phoneView', preview: '#previewView', doc: '#docView', board: '#boardView' };
+  phone: '#phoneView', settings: '#settingsView', preview: '#previewView', doc: '#docView', board: '#boardView' };
 const FILE_PANES = new Set(['md', 'code', 'diff']);
 function pane(name) {
   for (const [k, sel] of Object.entries(PANES)) $(sel).hidden = k !== name;
@@ -492,6 +537,7 @@ function pane(name) {
   $('#mentionBtn').hidden = !FILE_PANES.has(name);
   $('#codeBtn').hidden = !FILE_PANES.has(name);
   if (name !== 'diff') $('#revertBtn').hidden = true;
+  V?.paneChanged(name);
   if (name !== 'md' && name !== 'code') $('#viewToggle').hidden = true;
 }
 
@@ -652,34 +698,19 @@ async function renderCode(p, content) {
   codeEditor.setScrollTop(top);
 }
 
-// ---------- diffs (per-session changes and queue results)
-
-let diffEditor = null;
-
-/** Show before/after in Monaco's diff view. onRevert, when given, enables "Undo changes". */
-async function openDiff({ path: p, before, after, meta, onRevert }) {
-  const m = await loadMonaco();
+/** The reader, ready for a diff. review.js fills it. */
+function openDiffPane(p, meta) {
   S.open = { path: p, mode: 'diff', isMd: false, data: null };
   $('#readerTitle').textContent = base(p);
   $('#readerMeta').textContent = meta;
   showReader(true);
   pane('diff');
-  diffEditor ??= m.editor.createDiffEditor($('#diffView'), {
-    readOnly: true, automaticLayout: true, minimap: { enabled: false }, theme: C.monacoTheme(), renderSideBySide: false,
-    fontFamily: '"JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace', fontSize: 13, scrollBeyondLastLine: false, originalEditable: false,
-  });
-  const old = diffEditor.getModel();
-  const lang = langFor(p);
-  diffEditor.setModel({ original: m.editor.createModel(before, lang), modified: m.editor.createModel(after, lang) });
-  old?.original.dispose();
-  old?.modified.dispose();
-  $('#revertBtn').hidden = !onRevert;
-  $('#revertBtn').onclick = async () => {
-    if (!confirm(`Undo this session's changes to ${p}? The file goes back to how it was before.`)) return;
-    try { await onRevert(); toast(`Reverted ${p}`); showReader(false); renderChanges(); } catch (e) { toast(e.message); }
-  };
   renderTree();
 }
+const openDiffs = async (items, i = 0) => {
+  if (C.isEditing() && !await C.stopEdit()) return; // unsaved edits come first
+  await V.open(items, i);
+};
 
 // ---------- changes made by the active session
 
@@ -692,25 +723,30 @@ async function renderChanges() {
   if (!s || s.info.kind !== 'claude') { box.replaceChildren(el('div', { className: 'empty-list', textContent: 'Files a Claude session edits show up here, with a diff and undo.' })); $('#changesCount').textContent = ''; return; }
   let list = [];
   try { list = await api.changes(s.info.id); } catch { /* ignore */ }
-  $('#changesCount').textContent = list.length ? String(list.length) : '';
-  box.replaceChildren(...list.map((c) => {
-    const r = el('button', { className: 'row file' + (S.open?.mode === 'diff' && S.open.path === c.path ? ' active' : ''), title: c.path },
+  if (s !== S.sessions.get(S.active)) return; // switched tabs while loading
+  const key = (c) => `${s.info.id}:${c.path}`;
+  const left = list.filter((c) => !V.isReviewed(key(c), c.at)).length;
+  $('#changesCount').textContent = !list.length ? '' : left === list.length ? String(list.length) : left ? `${left} of ${list.length} to review` : 'all reviewed';
+  const items = list.map((c) => ({
+    path: c.path, key: key(c), stamp: c.at,
+    load: async () => ({ ...await api.changeDiff(s.info.id, c.path), meta: s.info.name, session: s.info.id, onRevert: () => api.revertChange(s.info.id, c.path) }),
+  }));
+  box.replaceChildren(...list.map((c, i) => {
+    const seen = V.isReviewed(key(c), c.at);
+    const r = el('button', { className: 'row file' + (S.open?.mode === 'diff' && S.open.path === c.path ? ' active' : '') + (seen ? ' seen' : ''), title: c.path + (seen ? '\nReviewed' : '') },
       el('span', { className: 'name', textContent: c.path }),
-      el('span', { className: 'kind ' + c.kind, textContent: c.kind }));
-    r.onclick = async () => {
-      try {
-        const d = await api.changeDiff(s.info.id, c.path);
-        openDiff({ path: c.path, before: d.before, after: d.after, meta: `changed by ${s.info.name}`, onRevert: () => api.revertChange(s.info.id, c.path) });
-      } catch (e) { toast(e.message); }
-    };
+      seen ? el('span', { className: 'seen-i', innerHTML: svg('check') }) : el('span', { className: 'kind ' + c.kind, textContent: c.kind }));
+    r.onclick = () => openDiffs(items, i);
     return r;
   }));
-  if (!list.length) box.append(el('div', { className: 'row muted', textContent: 'No edits in this session yet' }));
+  if (!list.length) box.append(el('div', { className: 'empty-list', textContent: 'No edits in this session yet.' }));
 }
 
 // ---------- night queue
 
 let queue = [];
+let queueStart = null; // when it starts by itself
+function setQueue(v) { queue = v.items; queueStart = v.startAt; renderQueue(); }
 
 function openQueue() {
   openPanel('queue', 'Queue', 'runs unattended, one task at a time');
@@ -723,25 +759,23 @@ function renderQueue() {
   const pending = mine.filter((q) => q.status === 'pending').length;
   const running = mine.find((q) => q.status === 'running');
   const ready = mine.filter((q) => q.status === 'done').length;
-  $('#queueSummary').textContent = [running && '1 running', pending && `${pending} waiting`, ready && `${ready} to review`].filter(Boolean).join(' · ') || 'Empty';
-  $('#queueState').textContent = running ? 'Running…' : pending ? `${pending} waiting` : 'Idle';
+  $('#queueSummary').textContent = [running && '1 running', pending && `${pending} waiting`, ready && `${ready} to review`].concat(queueStart && pending ? `starts ${clock(queueStart)}` : []).filter(Boolean).join(' · ') || 'Empty';
+  $('#queueState').textContent = running ? 'Running…' : queueStart ? `Starts ${clock(queueStart)}. Keep Tando open.` : pending ? `${pending} waiting` : 'Nothing waiting';
+  $('#queueLater').hidden = !!running;
+  $('#queueLater').disabled = !pending && !queueStart;
+  $('#queueLater').textContent = queueStart ? 'Don\'t start by itself' : 'Start later…';
   $('#queueStart').hidden = !!running;
   $('#queueStart').disabled = !pending;
   $('#queueStop').hidden = !running;
   if ($('#queueView').hidden) return;
   $('#queueList').replaceChildren(...[...mine].reverse().map((q) => {
     const actions = el('div', { className: 'qactions' });
-    const files = el('div', { className: 'qfiles' });
     if (q.status === 'done' && q.files?.length) {
-      const review = el('button', { className: 'ghost small', textContent: `Review ${q.files.length} file(s)` });
+      const review = el('button', { className: 'ghost small', textContent: `Review ${q.files.length} file${q.files.length === 1 ? '' : 's'}` });
       review.onclick = async () => {
         try {
           const list = await api.queueDiff(q.id);
-          files.replaceChildren(...list.map((f) => {
-            const b = el('button', { textContent: f.path });
-            b.onclick = () => openDiff({ path: f.path, before: f.before, after: f.after, meta: `queue result · ${q.task.slice(0, 40)}` });
-            return b;
-          }));
+          openDiffs(list.map((f) => ({ path: f.path, load: async () => ({ before: f.before, after: f.after, meta: `Queue: ${q.task.slice(0, 40)}` }) })));
         } catch (e) { toast(e.message); }
       };
       const apply = el('button', { className: 'primary', textContent: 'Apply' });
@@ -756,22 +790,32 @@ function renderQueue() {
     }
     if (q.status !== 'running') {
       const remove = el('button', { className: 'ghost small', textContent: 'Remove' });
-      remove.onclick = async () => { try { queue = await api.queueRemove(q.id); renderQueue(); } catch (e) { toast(e.message); } };
+      remove.onclick = async () => { try { setQueue(await api.queueRemove(q.id)); } catch (e) { toast(e.message); } };
       actions.append(remove);
     }
-    const when = q.endedAt ? `finished ${new Date(q.endedAt).toLocaleTimeString()}` : q.startedAt ? `started ${new Date(q.startedAt).toLocaleTimeString()}` : 'waiting';
+    const when = q.endedAt ? `finished ${new Date(q.endedAt).toLocaleTimeString()}` : q.startedAt ? `started ${new Date(q.startedAt).toLocaleTimeString()}` : '';
     return el('div', { className: 'qitem' },
       el('div', { className: 'qtop' },
-        el('span', { className: 'qstatus ' + q.status, textContent: q.status === 'done' ? 'ready to review' : q.status }),
-        el('span', { className: 'qmeta', textContent: `${modelLabel(q.model) || 'default model'}${q.yolo ? ' · shell allowed' : ''} · ${when}` })),
+        el('span', { className: 'qstatus ' + q.status, textContent: { done: 'Ready to review', pending: 'Waiting' }[q.status] || q.status.replace(/^./, (c) => c.toUpperCase()) }),
+        el('span', { className: 'qmeta', textContent: [modelLabel(q.model) || 'Default model', q.yolo && 'shell allowed', when].filter(Boolean).join(' · ') })),
       el('div', { className: 'qtask', textContent: q.task }),
       q.status === 'running' && q.log?.length ? el('div', { className: 'qlog', textContent: q.log.slice(-8).join('\n') }) : null,
       q.summary && q.status !== 'running' ? el('div', { className: 'qsum', textContent: q.summary }) : null,
       q.status === 'done' && !q.files?.length ? el('div', { className: 'qmeta', textContent: 'No file changes.' }) : null,
-      files,
       actions);
   }));
-  if (!mine.length) $('#queueList').append(el('p', { className: 'note', textContent: 'Nothing queued. Add tasks above, then press Run queue before you go to bed.' }));
+  if (!mine.length) $('#queueList').append(el('p', { className: 'note', textContent: 'Nothing queued. Add tasks above, then run them now, at a set time, or when your usage limit resets.' }));
+}
+
+function queueLater(e) {
+  if (queueStart) return api.queueSchedule(null).then(setQueue);
+  const five = S.limits.five_hour;
+  const set = async (when) => { try { setQueue(await api.queueSchedule(when)); toast(`The queue starts ${clock(queueStart)}`); } catch (err) { toast(err.message); } };
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 4, [
+    [five ? `When my 5-hour limit resets (${clock(five.resetsAt)})` : 'When my 5-hour limit resets', () => set({ reset: true })],
+    ['At a set time…', async () => { const t = await C.ask({ title: 'Start the queue at (24-hour time)', value: '02:00', okLabel: 'Schedule' }); if (t) set({ time: t }); }],
+  ]);
 }
 
 // ---------- search (files + past chats)
@@ -838,61 +882,6 @@ async function runSearch() {
   }
 }
 
-// ---------- source control
-
-let gitState = null;
-let gitTimer;
-function scheduleGit() { clearTimeout(gitTimer); gitTimer = setTimeout(refreshGit, 800); }
-
-async function refreshGit() {
-  try { gitState = await api.gitStatus(); } catch { gitState = { repo: false }; }
-  const sum = $('#gitSummary');
-  if (!gitState.repo) sum.textContent = 'Not a git repository';
-  else {
-    const n = gitState.files.length;
-    sum.textContent = `${gitState.branch}${n ? ` · ${n} changed` : ' · clean'}${gitState.ahead ? ` · ${gitState.ahead} to push` : ''}`;
-  }
-  if (!$('#gitView').hidden) renderGit();
-  renderInspector();
-}
-
-function openGit() {
-  openPanel('git', 'Source control', '');
-  refreshGit().then(() => $('#commitMsg').focus());
-}
-
-function renderGit() {
-  const g = gitState;
-  if (!g?.repo) { $('#gitFiles').replaceChildren(el('p', { className: 'note', textContent: 'This folder is not a git repository.' })); return; }
-  $('#gitBranch').textContent = g.branch;
-  $('#gitAhead').textContent = g.ahead ? `${g.ahead} commit(s) to push` : g.ahead === 0 ? 'up to date' : '';
-  const staged = g.files.filter((f) => f.staged);
-  const unstaged = g.files.filter((f) => f.unstaged || f.untracked);
-  const row = (f, isStaged) => {
-    const r = el('div', { className: 'grow-row' });
-    const open = el('button', { className: 'gp', textContent: f.path, title: f.path });
-    open.onclick = async () => {
-      try {
-        const d = await api.gitDiff(f.path, isStaged);
-        openDiff({ path: f.path, before: d.before, after: d.after, meta: isStaged ? 'staged' : f.untracked ? 'new file' : 'not staged' });
-      } catch (e) { toast(e.message); }
-    };
-    const act = el('button', { className: 'gbtn', textContent: isStaged ? 'Unstage' : 'Stage' });
-    act.onclick = async () => { try { await (isStaged ? api.gitUnstage([f.path]) : api.gitStage([f.path])); refreshGit(); } catch (e) { toast(e.message); } };
-    r.append(el('span', { className: 'gc', textContent: f.untracked ? 'U' : (isStaged ? f.code[0] : f.code.slice(-1)) }), open, act);
-    return r;
-  };
-  const group = (title, files, isStaged) => {
-    if (!files.length) return null;
-    const all = el('button', { className: 'link', textContent: isStaged ? 'Unstage all' : 'Stage all' });
-    all.onclick = async () => { try { await (isStaged ? api.gitUnstage(files.map((f) => f.path)) : api.gitStage(files.map((f) => f.path))); refreshGit(); } catch (e) { toast(e.message); } };
-    return el('div', {}, el('div', { className: 'ggroup-title' }, `${title} (${files.length})`, all), ...files.map((f) => row(f, isStaged)));
-  };
-  $('#gitFiles').replaceChildren(...[group('STAGED', staged, true), group('CHANGES', unstaged, false)].filter(Boolean));
-  if (!g.files.length) $('#gitFiles').append(el('p', { className: 'note', textContent: 'Nothing to commit. Working tree clean.' }));
-  $('#gitCommit').disabled = !staged.length;
-}
-
 // ---------- timeline
 
 function openTimeline() {
@@ -910,23 +899,23 @@ async function renderTimeline() {
   try { events = await api.timeline(s.info.id); } catch (e) { return toast(e.message); }
   const list = $('#timelineList');
   const undo = async (evId, label) => {
-    if (!confirm(`Undo ${label}? Files go back to how they were at that point.`)) return;
-    try { const r = await api.timelineUndoTo(s.info.id, evId); toast(`Undid ${r.edits} edit(s) in ${r.files} file(s)`); renderTimeline(); renderChanges(); } catch (e) { toast(e.message); }
+    if (!await sure({ title: `Undo ${label}?`, body: 'Files go back to how they were at that point.', ok: 'Undo', danger: true })) return;
+    try { const r = await api.timelineUndoTo(s.info.id, evId); toast(`Undid ${plural(r.edits, 'edit')} in ${plural(r.files, 'file')}`); renderTimeline(); renderChanges(); } catch (e) { toast(e.message); }
   };
-  list.replaceChildren(...[...events].reverse().map((ev, idx) => {
+  const newest = [...events].reverse();
+  const items = newest.map((ev) => ({ path: ev.file, load: async () => { const d = await api.timelineDiff(s.info.id, ev.id); return { before: d.before, after: d.after, meta: `One edit · ${clock(ev.at)}`, session: s.info.id }; } }));
+  list.replaceChildren(...newest.map((ev, idx) => {
     const main = el('button', { className: 'tl-main' },
       el('span', { className: 'tl-file', textContent: ev.file }),
-      el('span', { className: 'tl-meta', textContent: `${ev.created ? 'created' : ev.deleted ? 'deleted' : ev.tool.toLowerCase()} · ${new Date(ev.at).toLocaleTimeString()}` }));
-    main.onclick = async () => {
-      try { const d = await api.timelineDiff(s.info.id, ev.id); openDiff({ path: d.file, before: d.before, after: d.after, meta: `one edit · ${new Date(ev.at).toLocaleTimeString()}` }); } catch (e) { toast(e.message); }
-    };
+      el('span', { className: 'tl-meta', title: ev.command || '' }, `${ev.created ? 'Created' : ev.deleted ? 'Deleted' : 'Edited'}${ev.command ? ' by ' : ''}`, ev.command ? el('code', { textContent: ev.command }) : null, ` · ${clock(ev.at)}`));
+    main.onclick = () => openDiffs(items, idx);
     const u = el('button', { className: 'ghost small tl-undo', textContent: idx === 0 ? 'Latest' : 'Undo back to here', disabled: idx === 0 });
-    if (idx > 0) u.onclick = () => undo(ev.id, `the ${idx} edit(s) after this one`);
+    if (idx > 0) u.onclick = () => undo(ev.id, `the ${plural(idx, 'edit')} after this one`);
     return el('div', { className: 'tl-item' }, el('span', { className: 'tl-dot' }), main, u);
   }));
   if (events.length) {
     const all = el('button', { className: 'ghost small danger', textContent: 'Undo everything in this session' });
-    all.onclick = () => undo('start', `all ${events.length} edit(s) in this session`);
+    all.onclick = () => undo('start', `all ${plural(events.length, 'edit')} in this session`);
     list.append(all);
   } else list.append(el('p', { className: 'note', textContent: 'No edits yet in this tab.' }));
 }
@@ -1156,7 +1145,7 @@ function showMenu(x, y, items) {
   m.replaceChildren(...items.map((it) => {
     if (!it) return el('hr');
     const [label, fn, key] = it;
-    const b = el('button', {}, el('span', { textContent: label }), key ? el('span', { className: 'k', textContent: key }) : null);
+    const b = el('button', {}, el('span', { textContent: label }), key === '●' ? el('span', { className: 'k on', innerHTML: svg('check') }) : key ? el('span', { className: 'k', textContent: key }) : null);
     b.onclick = () => { hideMenu(); fn(); };
     return b;
   }));
@@ -1213,14 +1202,34 @@ function renderTokens() {
     el('span', {}, k, sub ? el('span', { className: 'sub', textContent: `· ${sub}` }) : null),
     el('span', { className: 'v', textContent: fmt(v) }),
   ]));
-  // Usage under the sidebar. Plain numbers: Claude doesn't publish the plan's limit, so a
-  // percentage bar would be invented.
-  $('#sideMeter').replaceChildren(
-    el('span', { textContent: 'Last 5h' }), el('b', { textContent: fmt(t.window5h.total) }),
-    el('span', { className: 'spacer' }),
-    el('span', { textContent: 'Today' }), el('b', { textContent: fmt(t.today.total) }));
-  $('#sideMeter').title = 'Tokens from Claude\'s own logs: input + output + cache writes';
+  renderMeters();
   renderInspector();
+}
+
+/** Sidebar footer: how much of the plan is used, once Claude Code has told us; token counts until then. */
+function renderMeters() {
+  const box = $('#sideMeter');
+  const names = { five_hour: ['5h', '5-hour limit'], seven_day: ['Week', 'Weekly limit'] };
+  const list = Object.entries(names).filter(([k]) => S.limits[k]);
+  if (!list.length) {
+    const t = S.tokens;
+    if (!t) return;
+    box.replaceChildren(el('span', { textContent: 'Last 5h' }), el('b', { textContent: fmt(t.window5h.total) }), el('span', { className: 'spacer' }), el('span', { textContent: 'Today' }), el('b', { textContent: fmt(t.today.total) }));
+    box.title = 'Tokens from Claude\'s own logs: input, output and cache writes';
+    return;
+  }
+  box.title = '';
+  box.replaceChildren(...list.map(([k, [short, long]]) => {
+    const l = S.limits[k];
+    const used = Math.round(l.used);
+    const note = `${long}: ${used}% used, resets ${clock(l.resetsAt)}.${l.runsOutAt ? ` At the pace of the last hour it runs out around ${clock(l.runsOutAt)}.` : ''}`;
+    const bar = el('i', { className: used >= 90 ? 'hot' : '' });
+    bar.style.width = `${Math.min(100, used)}%`;
+    return el('div', { className: 'lim', title: note, role: 'meter', ariaLabel: note, ariaValueNow: String(used), ariaValueMin: '0', ariaValueMax: '100' },
+      el('span', { textContent: short }), el('span', { className: 'meter' }, bar), el('b', { textContent: `${used}%` }));
+  }));
+  const soon = S.limits.five_hour?.runsOutAt;
+  if (soon) box.append(el('span', { className: 'lim-note', textContent: `5-hour limit runs out around ${clock(soon)} at this pace` }));
 }
 
 async function refreshTokens() {
@@ -1239,6 +1248,7 @@ async function enterProject(dir, alreadySet = false) {
   const st = await api.state();
   S.project = st.project;
   S.recent = st.recent;
+  S.limits = st.limits || {};
   $('#start').hidden = true;
   $('#projectName').textContent = base(S.project);
   S.files = await api.listFiles();
@@ -1253,7 +1263,7 @@ async function enterProject(dir, alreadySet = false) {
   const target = list.find((s) => s.info.id === want) || list[0];
   renderSessions();
   renderQueue();
-  refreshGit();
+  G.refresh();
   F.renderScripts();
   D.projectEntered().then(renderTree);
   X.projectEntered();
@@ -1306,6 +1316,7 @@ function renameActive() {
 }
 
 function onKey(e) {
+  if (!$('#askModal').hidden || !$('#broadcastModal').hidden) return; // a dialog has the keyboard
   if (F.pickerKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
   if (e.key === 'F11') { e.preventDefault(); return F.toggleFocus(); }
   if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); return F.openPalette(); }
@@ -1327,13 +1338,22 @@ function onKey(e) {
     if (e.key === 'Enter') { e.preventDefault(); if (snipItems[snipSel]) insertSnippet(snipItems[snipSel], e.ctrlKey); return; }
   }
   if (!$('#menu').hidden && e.key === 'Escape') return hideMenu();
+  if (e.key === 'Escape' && !$('#findBar').hidden && document.activeElement !== $('#findInput')) T.closeFind(false);
+  if (e.altKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !$('#diffView').hidden && !e.target.closest?.('.term')) { e.preventDefault(); return V.step(e.key === 'ArrowUp' ? -1 : 1); }
   if (!isAppShortcut(e)) return;
+  // Inside the code viewer or editor, Ctrl+F is the editor's own find.
+  if (!e.shiftKey && e.key.toLowerCase() === 'f' && e.target.closest?.('.monaco-editor')) return;
   e.preventDefault();
   e.stopPropagation();
   const k = e.key.toLowerCase();
   const list = projectSessions();
   if (e.shiftKey && k === 'f') return S.project && openSearch();
-  if (e.shiftKey && k === 'g') return S.project && openGit();
+  if (e.shiftKey && k === 'g') return S.project && G.open();
+  if (e.shiftKey && k === 'y') return Q.shortcut(true);
+  if (e.shiftKey && k === 'n') return Q.shortcut(false);
+  if (!e.shiftKey && k === 'f') return T.openFind();
+  if (k === ',') return P.open();
+  if (T.zoomKey(e)) return;
   if (e.shiftKey && k === 'p') return openSnippetPicker();
   if (e.shiftKey && k === 'h') return C.openHistory();
   if (e.shiftKey && k === ' ') return X.voice();
@@ -1355,7 +1375,7 @@ function onKey(e) {
 // A new machine may lack the tools Tando drives. Say what's missing and why, on both empty screens.
 const SETUP = [
   ['claude', 'Claude Code', 'runs every session', 'https://claude.com/claude-code'],
-  ['node', 'Node.js', 'reports each session\'s status', 'https://nodejs.org/en/download'],
+  ['node', 'Node.js', 'reports status for this older Claude Code; updating Claude Code works too', 'https://nodejs.org/en/download'],
   ['git', 'Git', 'powers changes, isolated sessions and source control', 'https://git-scm.com/downloads/win'],
 ];
 async function renderSetup() {
@@ -1372,6 +1392,12 @@ async function renderSetup() {
   }
 }
 
+function applySettings(v) {
+  F.settingsChanged(v);
+  C.applyTheme(v.theme || 'dark');
+  if (v.fontSize && v.fontSize !== T.size()) T.setSize(v.fontSize, false);
+}
+
 async function boot() {
   // xterm measures the font when a terminal opens, so make sure the bundled mono face is ready.
   try { await Promise.all([document.fonts.load('13px "JetBrains Mono Variable"'), document.fonts.load('13px "Inter Variable"')]); } catch { /* fall back to system fonts */ }
@@ -1379,18 +1405,27 @@ async function boot() {
   document.fonts.ready.then(() => { for (const s of S.sessions.values()) { try { if (s.term.element) { s.term.options.fontFamily = s.term.options.fontFamily; s.fit.fit(); } } catch { /* ignore */ } } });
   F = initFeatures({
     S, api, $, el, toast, store, base,
-    newSession, openQuick, openSearch, openGit, openSnippetPicker, openSnippetManager, openTimeline, openQueue,
+    newSession, openQuick, openSearch, openGit: () => G.open(), openSnippetPicker, openSnippetManager, openTimeline, openQueue,
     toggleSidebar, pickFolder, enterProject, openFile, renameActive, handoff, closeSession, dropSession,
-    makeTerm, activate, estimateSize, projectSessions, openPanel, codeEditor: () => codeEditor,
-    extraCommands: () => [...C.commands(), ...D.commands(), ...X.commands()],
+    makeTerm, activate, estimateSize, projectSessions, openPanel, codeEditor: () => codeEditor, sure, goTo, tile, score, rowMeta,
+    extraCommands: () => [...G.commands(), ...C.commands(), ...D.commands(), ...X.commands(),
+      { label: 'Settings', key: 'Ctrl ,', run: () => P.open() },
+      { label: 'Find in terminal', key: 'Ctrl F', run: () => T.openFind() },
+      { label: 'Allow what the waiting session asks', key: 'Ctrl Shift Y', run: () => Q.shortcut(true) },
+      { label: 'Next session that needs you', key: 'Ctrl J', run: nextNeeding }],
   });
   C = initContent({
     S, api, $, el, toast, store, base, F,
     openFile, openPanel, openQuick, showReader, activate, projectSessions, renderMarkdown,
-    codeEditor: () => codeEditor, baseTermTheme: THEME,
+    codeEditor: () => codeEditor, baseTermTheme: THEME, sure,
   });
-  D = initDevtools({ S, api, $, el, toast, F, C, openPanel, openFile, renderTree, enterProject, newSession });
-  X = initExtras({ S, api, $, el, toast, F, C, base, openPanel, showReader, newSession, activate });
+  D = initDevtools({ S, api, $, el, toast, F, C, sure, openPanel, openFile, renderTree, enterProject, newSession });
+  X = initExtras({ S, api, $, el, toast, F, C, sure, base, openPanel, showReader, newSession, activate });
+  Q = initRequests({ S, api, $, el, toast, tile, fmtAgo, goTo, showDoc: X.showDoc });
+  V = initReview({ S, api, $, el, toast, store, base, svg, sure, goTo, loadMonaco, langFor, openDiffPane, showReader, monacoTheme: () => C.monacoTheme(), changed: () => { renderChanges(); renderTimeline(); } });
+  G = initGit({ S, api, $, el, toast, svg, base, fmtAgo, F, openPanel, openDiffs, renderInspector, commit: (m) => D.commit(m) });
+  T = initTerminal({ S, api, $, el, svg });
+  P = initSettings({ api, $, el, toast, openPanel, openPerms: D.openPerms, openHooks: D.openHooks, openPhone: X.openPhone, applySettings });
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('pointerdown', (e) => { if (!$('#menu').hidden && !$('#menu').contains(e.target)) hideMenu(); });
   $('#newClaude').onclick = () => newSession('claude');
@@ -1402,9 +1437,6 @@ async function boot() {
   for (const b of $('#sideSeg').children) b.onclick = () => setSideView(b.dataset.view);
   setSideView(store.get('meta.sideView', 'sessions'));
   document.body.classList.remove('side-overlay');
-  $('#actAllow').onclick = () => answer('1');
-  $('#actAlways').onclick = () => answer('2');
-  $('#actDeny').onclick = () => answer('\x1b');
   $('#actNext').onclick = nextNeeding;
   $('#actOpen').onclick = () => S.project && openQuick('open');
   $('#actPalette').onclick = () => F.openPalette();
@@ -1445,29 +1477,34 @@ async function boot() {
     s.info.running = false;
     s.info.status = 'paused';
     s.info.asleep = !!asleep;
+    s.info.request = null;
+    s.info.message = '';
     s.term.write(asleep
       ? '\r\n\x1b[90m[asleep to save memory. Press a key or click the tab to wake it: the conversation resumes]\x1b[0m\r\n'
       : `\r\n\x1b[90m[session ended${exitCode ? ` (exit ${exitCode})` : ''}. Click the tab or press a key to resume]\x1b[0m\r\n`);
     const once = s.term.onData(() => { once.dispose(); s.term.reset(); attach(s); });
     renderSessions();
   });
-  api.onStatus(({ id, status, message }) => {
+  api.onStatus(({ id, status, message, request, since }) => {
     const s = S.sessions.get(id);
     if (!s) return;
     const prev = s.info.status;
-    s.info.status = status;
-    s.info.statusMsg = status === 'needs' ? String(message || '') : '';
+    Object.assign(s.info, { status, message: String(message || ''), request: request || null, since });
     if (status !== 'paused') { s.info.running = true; s.info.asleep = false; }
     F.status(id, status, prev);
     X.statusChanged();
     if (status === 'done' && id === S.active) C.renderStats();
     renderSessions();
   });
-  api.onFocusSession((id) => {
-    const s = S.sessions.get(id);
-    if (!s) return;
-    if (s.info.project !== S.project) enterProject(s.info.project).then(() => activate(id));
-    else activate(id);
+  api.onFocusSession(goTo);
+  api.onMeta(({ id, meta }) => { const s = S.sessions.get(id); if (!s) return; s.info.meta = meta; if (id === S.active) { renderHead(); renderInspector(); } });
+  api.onRenamed(({ id, name }) => { const s = S.sessions.get(id); if (s) { s.info.name = name; renderSessions(); } });
+  api.onLimits((l) => { S.limits = l; renderMeters(); });
+  api.onUpdate((u) => {
+    $('#sbUpdate').hidden = !u;
+    if (!u) return;
+    $('#sbUpdate').textContent = `Tando ${u.version} is out`;
+    $('#sbUpdate').onclick = () => api.openExternal(u.url);
   });
   api.onFsChanged(({ files, touched, created }) => {
     S.files = files;
@@ -1479,19 +1516,21 @@ async function boot() {
     if (C.isEditing() && touched.includes(C.editingPath())) toast(`${C.editingPath()} changed on disk. Your editor copy is kept; saving overwrites it.`);
     if (!$('#quick').hidden) renderQuick();
     scheduleChanges();
-    scheduleGit();
+    G.schedule();
     X.filesChanged(touched);
   });
   api.onTokens((t) => { S.tokens = t; renderTokens(); });
   api.onProjectOpened((dir) => { enterProject(dir, true); });
   api.onAppError((msg) => toast(`Something went wrong (logged to error.log): ${msg}`));
   api.onChanges(({ id }) => { if (id === S.active) { scheduleChanges(); renderTimeline(); } });
-  api.onQueue((q) => { queue = q; renderQueue(); });
+  api.onQueue(setQueue);
 
   $('#openQueue').onclick = openQueue;
   $('#codeBtn').onclick = () => S.open?.path && F.openInCode(S.open.path);
   $('#paletteBtn').onclick = () => F.openPalette();
-  $('#openGit').onclick = openGit;
+  $('#openGit').onclick = () => G.open();
+  $('#queueLater').onclick = queueLater;
+  $('#openSettings').onclick = () => P.open();
   $('#openTimeline').onclick = openTimeline;
   $('#searchInput').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); };
   for (const b of document.querySelectorAll('#searchView .seg button')) {
@@ -1502,21 +1541,6 @@ async function boot() {
       $('#searchInput').focus();
     };
   }
-  $('#gitRefresh').onclick = refreshGit;
-  $('#gitCommit').onclick = async () => {
-    try { await D.commit($('#commitMsg').value); $('#commitMsg').value = ''; toast('Committed'); refreshGit(); } catch (e) { toast(e.message); }
-  };
-  $('#gitPush').onclick = async () => {
-    $('#gitPush').disabled = true;
-    try { await api.gitPush(); toast('Pushed'); refreshGit(); } catch (e) { toast(e.message); } finally { $('#gitPush').disabled = false; }
-  };
-  $('#gitSuggest').onclick = async () => {
-    const b = $('#gitSuggest');
-    b.disabled = true;
-    b.textContent = 'Claude is writing…';
-    try { $('#commitMsg').value = await api.gitSuggest(); } catch (e) { toast(e.message); } finally { b.disabled = false; b.textContent = 'Write message with Claude'; }
-  };
-  $('#commitMsg').onkeydown = (e) => { if (e.key === 'Enter' && e.ctrlKey) $('#gitCommit').click(); };
   $('#snipInput').oninput = () => { snipSel = 0; renderSnipList(); };
   $('#snip').onclick = (e) => { if (e.target === $('#snip')) closeSnippetPicker(); };
   $('#manageSnippets').onclick = () => { closeSnippetPicker(); openSnippetManager(); };
@@ -1528,9 +1552,8 @@ async function boot() {
   $('#queueForm').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      queue = await api.queueAdd({ task: $('#queueTask').value, model: $('#queueModel').value, yolo: $('#queueYolo').checked });
+      setQueue(await api.queueAdd({ task: $('#queueTask').value, model: $('#queueModel').value, yolo: $('#queueYolo').checked }));
       $('#queueTask').value = '';
-      renderQueue();
     } catch (err) { toast(err.message); }
   };
   $('#queueTask').onkeydown = (e) => { if (e.key === 'Enter' && e.ctrlKey) $('#queueForm').requestSubmit(); };
@@ -1538,13 +1561,15 @@ async function boot() {
   $('#queueStop').onclick = () => api.queueStop();
 
   renderSetup();
+  applySettings(await api.settings());
   const st = await api.state();
   S.recent = st.recent;
+  S.limits = st.limits || {};
   if (st.project) await enterProject(st.project, true);
   else showStart(st.recent);
   refreshTokens();
-  queue = await api.queue();
-  renderQueue();
+  setQueue(await api.queue());
+  setInterval(() => { renderSessions(); renderMeters(); }, 30_000); // "3m" moves on
   setInterval(renderTree, 60_000); // let "changed" markers expire
 }
 

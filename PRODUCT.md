@@ -29,7 +29,7 @@ Real agent terminals (not a chat imitation) are the main screen, wrapped with wh
 
 ## Capabilities and Constraints
 
-- Existing features (keep): session tabs with working / needs-you / done status, file tree, Markdown reader with Mermaid and copy buttons, code viewer, Ctrl+K palette, Ctrl+P quick open, changes list with diff and undo, per-edit timeline, isolated sessions (branch + worktree, apply / PR), night queue, search across files and past chats, snippets, source control with secret guard, token tracker, phone access, themes, notes, recap, learning mode, task board.
+- Existing features (keep): session tabs with working / needs-you / done status, file tree, Markdown reader with Mermaid and copy buttons, code viewer, Ctrl+K palette, Ctrl+P quick open, changes list with diff and undo, per-edit timeline, isolated sessions (branch + worktree, apply / PR), night queue (start at a set time or when the usage limit resets), answering requests from the list or the phone, line comments on a diff, usage-limit meters, settings, search across files and past chats, snippets, source control with secret guard, branches, history and discard with undo, token tracker, phone access, themes, notes, recap, learning mode, task board.
 - The terminal stays the primary screen.
 - Keyboard-first: everything reachable by shortcut or Ctrl+K.
 - Windows first; keep RAM use low.
