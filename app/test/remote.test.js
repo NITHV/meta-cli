@@ -4,11 +4,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
+const os = require('node:os');
 const { EventEmitter } = require('node:events');
 
 // Phones reach it over Wi-Fi, but a test must not open a port to the network.
 const { listen } = http.Server.prototype;
 http.Server.prototype.listen = function (port, _host, cb) { return listen.call(this, 0, '127.0.0.1', cb); };
+
+// No network address, so no QR code is drawn: its package isn't installed where CI runs these.
+os.networkInterfaces = () => ({});
 
 async function setup(t) {
   const calls = [];
@@ -23,8 +27,8 @@ async function setup(t) {
     wakeSession: async (id) => { calls.push(['wake', id]); if (id !== 'down') throw new Error('no such session'); },
   };
   require('../lib/remote').init(ctx);
+  t.after(() => handlers['phone:set'](null, false)); // first: a server left open would keep the run from ending
   const { port } = await handlers['phone:set'](null, true);
-  t.after(() => handlers['phone:set'](null, false));
   const base = `http://127.0.0.1:${port}`;
   const cookie = `meta_phone=${ctx.state.phoneToken}`;
   const post = (p, body, headers = { cookie, 'x-meta': '1' }) => fetch(base + p, { method: 'POST', headers, body: JSON.stringify(body) }).then(async (r) => ({ code: r.status, ...(await r.json().catch(() => ({}))) }));
@@ -52,11 +56,10 @@ test('strangers and watch-only links can wake nothing', async (t) => {
   assert.equal((await post('/api/wake/down', {}, { 'x-meta': '1' })).code, 401);
   assert.equal((await post('/api/wake/down', {}, { cookie: `meta_phone=${ctx.state.phoneToken}` })).code, 403); // a form on another site can't add the header
   // The link holds the PC's network address; only its token matters here.
-  const os = require('node:os');
-  const real = os.networkInterfaces;
+  const none = os.networkInterfaces;
   os.networkInterfaces = () => ({ lan: [{ family: 'IPv4', internal: false, address: '192.0.2.1' }] });
   const [link] = handlers['share:create'](null, 'down');
-  os.networkInterfaces = real;
+  os.networkInterfaces = none;
   const seen = ctx.phoneSeen;
   const r = await fetch(`${base}/api/wake/down?s=${link.split('/s/')[1]}`, { method: 'POST', headers: { 'x-meta': '1' } });
   assert.equal(r.status, 403);
