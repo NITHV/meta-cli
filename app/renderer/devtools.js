@@ -36,8 +36,8 @@ export function init(ctx) {
         b.onclick = () => { input.value = x; input.focus(); };
         return b;
       })),
-      el('div', { className: 'ggroup-title', textContent: `ALWAYS ALLOW (${perms.allow.length})` }), list('allow'),
-      el('div', { className: 'ggroup-title', textContent: `ALWAYS DENY (${perms.deny.length})` }), list('deny'),
+      el('div', { className: 'ggroup-title', textContent: `Always allow ${perms.allow.length || ''}` }), list('allow'),
+      el('div', { className: 'ggroup-title', textContent: `Always deny ${perms.deny.length || ''}` }), list('deny'),
       el('p', { className: 'note', textContent: 'Tabs that are already open pick up changes when they restart.' }));
   }
   async function save() {
@@ -61,8 +61,8 @@ export function init(ctx) {
       const m = /SECRETS:(\[.*\])/.exec(e.message);
       if (!m) throw e;
       const found = JSON.parse(m[1]);
-      const lines = found.map((f) => `• ${f.kind} in ${f.file}${f.line ? `: ${f.line}` : ''}`).join('\n');
-      if (!confirm(`This commit looks like it contains secrets:\n\n${lines}\n\nCommit anyway?`)) throw new Error('Commit cancelled: remove the secrets or unstage those files');
+      const lines = found.map((f) => `${f.kind} in ${f.file}${f.line ? `\n    ${f.line}` : ''}`).join('\n');
+      if (!await ctx.sure({ title: 'This commit seems to contain secrets', body: lines, ok: 'Commit anyway', danger: true })) throw new Error('Commit cancelled: remove the secrets or unstage those files');
       return api.gitCommit(message, true);
     }
   }
@@ -75,8 +75,8 @@ export function init(ctx) {
     const state = run.status !== 'completed' ? 'running' : run.conclusion === 'success' ? 'ok' : 'fail';
     sb.hidden = false;
     sb.className = 'ci ' + state;
-    sb.textContent = `CI ${state === 'ok' ? '✓' : state === 'fail' ? '✗' : '●'} ${run.name || run.displayTitle} (${run.headBranch})`;
-    sb.title = `${run.displayTitle} · ${run.status}${run.conclusion ? ' · ' + run.conclusion : ''}\nClick to open on GitHub`;
+    sb.textContent = `CI ${state === 'ok' ? 'passed' : state === 'fail' ? 'failed' : 'running'} on ${run.headBranch}`;
+    sb.title = `${run.name || ''}\n${run.displayTitle} · ${run.status}${run.conclusion ? ' · ' + run.conclusion : ''}\nClick to open on GitHub`;
     sb.onclick = () => api.openExternal(run.url);
   }
   api.onCi(renderCi);

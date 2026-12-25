@@ -24,10 +24,17 @@ export function newId(): string {
   return Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 5);
 }
 
+/** "claude:haiku" -> ["claude", "haiku"]. Only the first colon splits:
+ *  Ollama model names have their own ("claude:glm-5.2:cloud" -> ["claude", "glm-5.2:cloud"]). */
+export function splitSpec(spec: string): [string, string] {
+  const i = spec.indexOf(':');
+  return i < 0 ? [spec, ''] : [spec.slice(0, i), spec.slice(i + 1)];
+}
+
 /** Parse "claude", "claude:haiku" or "claude:haiku,claude:sonnet" into run specs. */
 export function parseSpecs(list: string, defaultModel?: string): RunSpec[] {
   const specs = list.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
-    const [name, model] = s.split(':');
+    const [name, model] = splitSpec(s);
     return { adapter: getAdapter(name), model: model || defaultModel };
   });
   for (const name of new Set(specs.map((s) => s.adapter.name))) {

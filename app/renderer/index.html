@@ -64,7 +64,7 @@
           <div id="gitSummary" class="row muted"></div>
         </div>
         <div class="side-section">
-          <div class="side-head"><span>Night queue</span><button id="openQueue" class="link">Open</button></div>
+          <div class="side-head"><span>Queue</span><button id="openQueue" class="link">Open</button></div>
           <div id="queueSummary" class="row muted"></div>
         </div>
         <div id="scriptsSection" class="side-section" hidden>
@@ -72,13 +72,20 @@
           <div id="scriptList" class="chips-wrap"></div>
         </div>
       </div>
-      <div id="sideMeter" class="side-foot" title="Share of your 5-hour usage window, from Claude's own logs"></div>
+      <div class="side-foot"><div id="sideMeter"></div><button id="openSettings" class="icon icon-btn" title="Settings (Ctrl+,)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg></button></div>
     </aside>
 
     <div id="center">
       <div id="sessHead" class="sess-head" hidden></div>
       <main id="terminals">
         <div id="compareBar" class="comparebar" hidden><span>Comparing</span><strong id="compareNames"></strong><span class="spacer"></span><button id="compareClose" class="ghost small">Stop comparing</button></div>
+        <div id="findBar" class="findbar" role="search" hidden>
+          <input id="findInput" placeholder="Find in terminal" aria-label="Find in terminal" autocomplete="off" spellcheck="false">
+          <span id="findCount" class="muted" aria-live="polite"></span>
+          <button id="findUp" class="icon icon-btn" title="Older match (Enter)" aria-label="Older match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>
+          <button id="findDown" class="icon icon-btn" title="Newer match (Shift+Enter)" aria-label="Newer match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+          <button id="findClose" class="icon icon-btn" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
         <div id="noSession" class="empty" hidden>
           <span class="mark big" aria-hidden="true"></span>
           <h2>No sessions in this project yet</h2>
@@ -119,11 +126,22 @@
         <button id="pdfBtn" class="ghost small" title="Export this document to PDF">PDF</button>
         <button id="codeBtn" class="ghost small" title="Open this file in VS Code">VS Code</button>
         <button id="mentionBtn" class="ghost small" title="Mention this file in the active Claude session (Ctrl+I asks about the selection)">@ Mention</button>
-        <button id="closeReader" class="icon" aria-label="Close file">✕</button>
+        <button id="closeReader" class="icon icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </div>
+      <div id="reviewBar" class="rvbar" hidden>
+        <button id="rvPrev" class="icon icon-btn" title="Previous (Alt+Up)" aria-label="Previous change"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
+        <span id="rvPos" class="num"></span>
+        <button id="rvNext" class="icon icon-btn" title="Next (Alt+Down)" aria-label="Next change"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg></button>
+        <span id="rvStat" class="num" title="Lines added and removed"></span>
+        <span class="spacer"></span>
+        <button id="rvSplit" class="ghost small" title="Old and new next to each other">Side by side</button>
+        <label id="rvDone" class="chk" title="Remembered until this file changes again"><input type="checkbox" id="rvDoneBox"> Reviewed</label>
       </div>
       <article id="mdView" class="markdown scroll"></article>
       <div id="codeView"></div>
       <div id="diffView" hidden></div>
+      <div id="cmBar" class="cmbar" hidden><span id="cmCount"></span><span class="spacer"></span><button id="cmClear" class="ghost small">Clear</button><button id="cmSend" class="primary small">Send to Claude</button></div>
+      <div id="settingsView" class="scroll panel" hidden><div id="settingsBody"></div></div>
       <div id="searchView" class="scroll panel" hidden>
         <label class="search-box">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m9.3 9.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -136,18 +154,26 @@
         <div id="searchResults"></div>
       </div>
       <div id="gitView" class="scroll panel" hidden>
-        <div class="git-head"><span id="gitBranch" class="branch"></span><span id="gitAhead" class="muted"></span><span class="spacer"></span><button id="gitRefresh" class="ghost small">Refresh</button></div>
-        <textarea id="commitMsg" rows="4" placeholder="Commit message"></textarea>
-        <div class="git-actions">
-          <button id="gitSuggest" class="ghost small" title="Claude (Haiku) writes a message from the staged diff">Write message with Claude</button>
-          <span class="spacer"></span>
-          <button id="gitPush" class="ghost small">Push</button>
-          <button id="gitCommit" class="primary">Commit</button>
+        <div class="git-head">
+          <button id="gitBranch" class="ghost branchbtn" title="Switch or create a branch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 9c0 5-12 3-12 8"/></svg><span class="t"></span></button>
+          <span id="gitAhead" class="muted"></span><span class="spacer"></span>
+          <button id="gitPull" class="ghost small" title="Get new commits from GitHub (fast-forward only)">Pull</button>
         </div>
-        <div id="gitFiles"></div>
+        <div id="gitTabs" class="seg" role="group" aria-label="Show"><button data-tab="changes" class="on">Changes</button><button data-tab="history">History</button></div>
+        <div id="gitChanges" class="col">
+          <textarea id="commitMsg" rows="3" placeholder="Commit message" aria-label="Commit message"></textarea>
+          <div id="gitActions" class="git-actions">
+            <button id="gitSuggest" class="ghost small" title="Claude (Haiku) writes a message from the staged changes">Write message with Claude</button>
+            <span class="spacer"></span>
+            <button id="gitPush" class="ghost small">Push</button>
+            <button id="gitCommit" class="primary" title="Ctrl+Enter">Commit</button>
+          </div>
+          <div id="gitFiles"></div>
+        </div>
+        <div id="gitLog" class="col" hidden></div>
       </div>
       <div id="timelineView" class="scroll panel" hidden>
-        <p class="note">Every edit Claude made with its file tools in this tab, newest first. Click one to see that edit; "Undo back to here" reverts everything after it.</p>
+        <p class="note">Every edit in this session, newest first, including files that shell commands changed. Click one to see it; "Undo back to here" reverts everything after it.</p>
         <div id="timelineList"></div>
       </div>
       <div id="notesView" class="panel" hidden>
@@ -161,7 +187,7 @@
         <div id="docsList"></div>
       </div>
       <div id="hooksView" class="scroll panel" hidden>
-        <p class="note">PowerShell commands run on session events. They get META_EVENT, META_SESSION and META_PROJECT in their environment. Leave a box empty to do nothing.</p>
+        <p class="note">PowerShell commands run on session events. They get META_EVENT, META_SESSION and META_PROJECT as environment variables. Leave a box empty to do nothing.</p>
         <label class="hook-field">When a session starts<input id="hook-start" placeholder="e.g. Add-Content $env:USERPROFILE\meta.log &quot;$env:META_SESSION started&quot;"></label>
         <label class="hook-field">When Claude finishes<input id="hook-done" placeholder="e.g. [console]::beep(880,150)"></label>
         <label class="hook-field">When Claude needs you<input id="hook-needs" placeholder="e.g. a command that pings your phone"></label>
@@ -208,9 +234,10 @@
           <span id="queueState" class="muted"></span>
           <span class="spacer"></span>
           <button id="queueStop" class="ghost small" hidden>Stop</button>
-          <button id="queueStart" class="primary">Run queue</button>
+          <button id="queueLater" class="ghost small"></button>
+          <button id="queueStart" class="primary">Run now</button>
         </div>
-        <p class="note">Each task runs on its own copy of the repo (a git worktree), one after another. Nothing touches your files until you press Apply.</p>
+        <p class="note">Each task runs on its own copy of the repo (a git worktree), one after another. Nothing touches your files until you press Apply. If a task hits your usage limit, the queue waits for the reset and carries on.</p>
         <div id="queueList"></div>
       </div>
     </section>
@@ -223,11 +250,13 @@
     <span id="sbTokens" hidden></span>
     <button id="sbCi" class="ci" hidden></button>
     <button id="sbTests" class="ci" hidden title="Watch mode. Click for the output."></button>
+    <button id="sbUpdate" class="ci" hidden title="See what's new and download it from GitHub"></button>
     <span class="spacer"></span>
     <span class="acts">
       <button id="actAllow" class="act pri" hidden title="Answer the permission prompt: Yes">Allow <kbd>1</kbd></button>
-      <button id="actAlways" class="act" hidden title="Yes, and don't ask again for this">Always <kbd>2</kbd></button>
+      <button id="actAlways" class="act" hidden title="Yes, and don't ask again for this"><span class="t">Always</span> <kbd>2</kbd></button>
       <button id="actDeny" class="act" hidden title="No, and tell Claude what to do differently">Deny <kbd>Esc</kbd></button>
+      <button id="actPlan" class="act pri" hidden title="Read the plan here">Read plan</button>
       <span id="actSep" class="sep" hidden></span>
       <button id="actNext" class="act" hidden title="Jump to the next session that needs you">Next waiting <kbd>Ctrl J</kbd></button>
       <button id="actOpen" class="act" title="Open a file (Ctrl+P)">Open file <kbd>Ctrl P</kbd></button>
@@ -254,7 +283,7 @@
         <kbd>Esc</kbd>
       </label>
       <div id="quickList"></div>
-      <div class="quick-foot"><span>Enter open</span><span>Alt+Enter mention in Claude</span></div>
+      <div class="quick-foot" id="quickFoot"><span>Enter open</span><span>Alt+Enter mention in Claude</span></div>
     </div>
   </div>
 
@@ -278,7 +307,7 @@
   <div id="palette" class="modal" hidden>
     <div class="quick-card" role="dialog" aria-label="Commands">
       <label class="quick-input">
-        <span class="accent" aria-hidden="true">›</span>
+        <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m9.3 9.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <input id="paletteInput" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
         <kbd>Esc</kbd>
       </label>
@@ -289,7 +318,6 @@
   <div id="snip" class="modal" hidden>
     <div class="quick-card" role="dialog" aria-label="Insert snippet">
       <label class="quick-input">
-        <span class="accent" aria-hidden="true">❯</span>
         <input id="snipInput" placeholder="Insert a saved prompt" aria-label="Snippet" autocomplete="off" spellcheck="false">
         <kbd>Esc</kbd>
       </label>
@@ -299,10 +327,12 @@
   </div>
 
   <div id="menu" class="menu" hidden></div>
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" hidden></div>
 
   <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+  <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
   <script src="../node_modules/mermaid/dist/mermaid.min.js"></script>
   <!-- Monaco's AMD loader last: scripts after it would register as AMD modules, not globals -->
   <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>

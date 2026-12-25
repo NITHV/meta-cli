@@ -13,6 +13,7 @@ function init(ctx) {
   ipcMain.handle('fs:write', (_e, rel, content) => {
     if (typeof content !== 'string') throw new Error('nothing to save');
     const abs = ctx.inProject(rel);
+    ctx.noteEdit(rel); // your own edit, not something a running shell command did
     fs.writeFileSync(abs, content);
     return fs.statSync(abs).mtimeMs;
   });

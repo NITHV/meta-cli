@@ -40,9 +40,14 @@ function init(ctx) {
   bus.on('resize', (id, cols, rows) => {
     for (const res of viewers.get(id) || []) push(res, `event: resize\ndata: ${JSON.stringify({ cols, rows })}\n\n`);
   });
-  bus.on('status', ({ session, status }) => {
-    for (const res of phone?.clients || []) push(res, `event: status\ndata: ${JSON.stringify({ id: session.id, status })}\n\n`);
+  bus.on('status', ({ session, status, message, request }) => {
+    const data = JSON.stringify({ id: session.id, name: session.name, status, message, request });
+    for (const res of phone?.clients || []) push(res, `event: status\ndata: ${data}\n\n`);
   });
+  const publicState = (s) => {
+    const l = live.get(s.id);
+    return { id: s.id, name: s.name, project: path.basename(s.project), kind: s.kind, status: statusOf(s.id), message: l?.message || '', request: l ? ctx.bridge.request(s.id) : null, since: l?.since || 0 };
+  };
 
   const KEYS = { enter: '\r', esc: '\x1b', up: '\x1b[A', down: '\x1b[B', tab: '\t', ctrlc: '\x03', '1': '1', '2': '2', '3': '3', y: 'y', n: 'n' };
 
@@ -55,7 +60,7 @@ function init(ctx) {
     const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     if (!full && !shared) { res.writeHead(401, { 'content-type': 'text/plain' }); return res.end('Open the link shown in Tando.'); }
     if (u.searchParams.has('t')) {
-      res.writeHead(302, { 'set-cookie': `meta_phone=${phone.token}; HttpOnly; SameSite=Strict; Path=/`, location: '/' });
+      res.writeHead(302, { 'set-cookie': `meta_phone=${phone.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`, location: '/' });
       return res.end();
     }
     const may = (id) => full || shared === id;
@@ -65,16 +70,17 @@ function init(ctx) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(fs.readFileSync(path.join(ctx.appDir, 'renderer', 'phone.html')));
     }
-    const assets = { '/xterm.js': 'node_modules/@xterm/xterm/lib/xterm.js', '/xterm.css': 'node_modules/@xterm/xterm/css/xterm.css', '/icon.png': 'renderer/icon.png' };
+    const assets = { '/xterm.js': 'node_modules/@xterm/xterm/lib/xterm.js', '/xterm.css': 'node_modules/@xterm/xterm/css/xterm.css', '/icon.png': 'renderer/icon.png', '/inter.woff2': 'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2' };
     if (assets[u.pathname]) {
       res.writeHead(200, { 'content-type': MIME[path.extname(u.pathname)] || 'application/octet-stream', 'cache-control': 'max-age=3600' });
       return res.end(fs.readFileSync(path.join(ctx.appDir, assets[u.pathname])));
     }
 
     if (u.pathname === '/api/me') return json(200, { full, session: shared });
+    if (u.pathname === '/api/limits' && full) return json(200, ctx.limits());
     if (u.pathname === '/api/sessions') {
-      const list = ctx.state.sessions.filter((s) => may(s.id)).map((s) => ({ id: s.id, name: s.name, project: path.basename(s.project), kind: s.kind, status: statusOf(s.id) }));
-      return json(200, list);
+      const list = ctx.state.sessions.filter((s) => may(s.id)).map(publicState);
+      return json(200, full ? list : list.map((s) => ({ ...s, request: null }))); // a watch-only link has nothing to answer
     }
     let m = /^\/api\/stream\/([\w-]+)$/.exec(u.pathname);
     if (m && may(m[1])) {
@@ -90,7 +96,7 @@ function init(ctx) {
         try { l.proc.resize(l.cols - 1, l.rows); } catch { /* exited */ }
         setTimeout(() => { try { l.proc.resize(l.cols, l.rows); } catch { /* exited */ } }, 120);
       }
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      const ping = setInterval(() => push(res, ': ping\n\n'), 25_000);
       req.on('close', () => { clearInterval(ping); viewers.get(m[1])?.delete(res); });
       return;
     }
@@ -103,7 +109,7 @@ function init(ctx) {
       req.on('close', () => p.clients.delete(res));
       return;
     }
-    m = /^\/api\/input\/([\w-]+)$/.exec(u.pathname);
+    m = /^\/api\/(input|answer)\/([\w-]+)$/.exec(u.pathname);
     if (m && req.method === 'POST') {
       if (!full) return json(403, { error: 'this link is read-only' });
       if (req.headers['x-meta'] !== '1') return json(403, { error: 'missing header' });
@@ -112,11 +118,14 @@ function init(ctx) {
       req.on('end', () => {
         let b = {};
         try { b = JSON.parse(body); } catch { return json(400, { error: 'bad json' }); }
-        const l = live.get(m[1]);
-        if (!l) return json(409, { error: 'that session is not running; open it in the IDE' });
+        const l = live.get(m[2]);
+        if (!l) return json(409, { error: 'That session isn\'t running. Open it in Tando first.' });
+        if (m[1] === 'answer') {
+          return ctx.bridge.answer(m[2], String(b.request || ''), b) ? json(200, { ok: true }) : json(409, { error: 'That was already answered.' });
+        }
         if (typeof b.text === 'string' && b.text) l.proc.write(b.text);
-        if (b.key && KEYS[b.key]) l.proc.write(KEYS[b.key]);
-        else if (b.submit) l.proc.write('\r');
+        if (b.key && KEYS[b.key]) { l.proc.write(KEYS[b.key]); ctx.bridge.typed(m[2], KEYS[b.key]); }
+        else if (b.submit) setTimeout(() => { try { l.proc.write('\r'); } catch { /* exited */ } }, 80); // on its own, or Claude takes it as part of a paste
         l.lastActive = Date.now();
         json(200, { ok: true });
       });
@@ -127,10 +136,24 @@ function init(ctx) {
 
   function phoneInfo() {
     if (!phone) return { on: false };
-    return { on: true, port: phone.port, urls: lanIps().map((ip) => `http://${ip}:${phone.port}/?t=${phone.token}`) };
+    const urls = lanIps().map((ip) => `http://${ip}:${phone.port}/?t=${phone.token}`);
+    return { on: true, port: phone.port, urls, qr: urls.map(qrPath), clients: phone.clients.size };
+  }
+  /** The link as a QR code: { size, d } for an SVG path of 1x1 modules. */
+  function qrPath(text) {
+    const qr = require('qrcode-generator')(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const size = qr.getModuleCount();
+    let d = '';
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (qr.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    return { size, d };
   }
   ipcMain.handle('phone:get', () => phoneInfo());
-  ipcMain.handle('phone:set', (_e, on) => new Promise((resolve, reject) => {
+  ipcMain.handle('phone:set', (_e, on) => setPhone(on));
+  /** A new key for every phone: old links stop working. */
+  ipcMain.handle('phone:newLink', async () => { ctx.state.phoneToken = ''; await setPhone(false); return setPhone(true); });
+  const setPhone = (on) => new Promise((resolve, reject) => {
     if (!on) {
       if (phone) {
         for (const c of phone.clients) c.end();
@@ -144,14 +167,18 @@ function init(ctx) {
       return resolve(phoneInfo());
     }
     if (phone) return resolve(phoneInfo());
-    const token = crypto.randomBytes(16).toString('hex');
+    // Kept between launches, so the page saved on your phone's home screen goes on working.
+    const token = /^[a-f0-9]{32}$/.test(ctx.state.phoneToken || '') ? ctx.state.phoneToken : crypto.randomBytes(16).toString('hex');
+    ctx.state.phoneToken = token;
+    ctx.saveState();
     const server = http.createServer((req, res) => { try { handlePhone(req, res); } catch (e) { res.writeHead(500); res.end(String(e.message)); } });
-    server.on('error', reject);
+    server.on('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error('Port 4545 is in use. Is another Tando open?') : e));
     server.listen(ctx.state.settings?.phonePort || 4545, '0.0.0.0', () => {
       phone = { server, port: server.address().port, token, clients: new Set() };
       resolve(phoneInfo());
     });
-  }));
+  });
+  ctx.app.whenReady().then(() => setTimeout(() => { if (ctx.settings().phoneAuto) setPhone(true).catch(() => {}); }, 1500));
   ipcMain.handle('share:create', (_e, id) => {
     if (!phone) throw new Error('turn on phone access first: share links use the same server');
     if (!findSession(id)) throw new Error('no such session');

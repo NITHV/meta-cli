@@ -18,4 +18,10 @@ jobs:
       - name: Desktop app syntax check
         working-directory: app
         shell: bash
-        run: for f in main.js preload.js hook.js lib/*.js; do node --check "$f"; done
+        run: |
+          set -e
+          for f in main.js preload.js hook.js lib/*.js; do node --check "$f"; done
+          for f in renderer/*.js; do node --check --input-type=module < "$f"; done
+      - name: Desktop app tests # node built-ins only, so no install
+        working-directory: app
+        run: npm test
