@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { exec } = require('node:child_process');
 const { createBridge, newer } = require('../lib/bridge');
 
 const TAB = 'tab-1';
@@ -161,4 +162,17 @@ test('follows the tab to a new conversation after /clear, but not into a subagen
   await ev('PreToolUse', { tool_name: 'Read', tool_input: {}, session_id: 'sub', agent_id: 'a1' });
   await ev('SessionEnd', { session_id: 'old-one', reason: 'clear' }); // arrives late: about the one that ended
   assert.deepEqual(log.filter(([k]) => k === 'conversation').map(([, v]) => v), ['new-one']);
+});
+
+test('hears of /clear before the next prompt', { skip: process.platform !== 'win32' }, async (t) => {
+  const { log, settings } = await setup(t);
+  const [{ matcher, hooks: [hook] }] = settings.hooks.SessionStart;
+  assert.match('clear', new RegExp(`^(${matcher})$`));
+  assert.equal(hook.type, 'command'); // Claude Code ignores HTTP hooks for this event
+  const out = await new Promise((resolve, reject) => {
+    const child = exec(hook.command, (e, stdout) => (e ? reject(e) : resolve(stdout)));
+    child.stdin.end(JSON.stringify({ hook_event_name: 'SessionStart', source: 'clear', session_id: 'new-one' }));
+  });
+  assert.equal(out, ''); // anything printed would be added to Claude's context
+  assert.deepEqual(log.filter(([k]) => k === 'conversation'), [['conversation', 'new-one']]);
 });
