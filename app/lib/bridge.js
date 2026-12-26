@@ -267,8 +267,12 @@ function createBridge(ctx) {
           PermissionRequest: post(HOLD_SECONDS, '*'), Notification: post(5), Stop: post(5), StopFailure: post(5), Interrupt: post(5), SessionEnd: post(2),
         },
       };
-      // curl ships with Windows. It sends Claude's status JSON here and prints nothing back.
-      if (!ownStatusLine(cwd)) settings.statusLine = { type: 'command', command: `curl.exe -s -m 2 --data-binary @- "${url('statusline')}"` };
+      // curl ships with Windows. It sends Claude's JSON here and prints nothing back.
+      const curl = (p) => ({ type: 'command', command: `curl.exe -s -m 2 --data-binary "@-" "${url(p)}"` });
+      // /clear, /resume and /branch move the tab to another conversation. Hear of it at once, not at the next
+      // prompt: Tando may be closed before that. Claude Code doesn't run HTTP hooks for this event.
+      settings.hooks.SessionStart = [{ matcher: 'clear|resume|fork', hooks: [{ ...curl('claude'), timeout: 5 }] }];
+      if (!ownStatusLine(cwd)) settings.statusLine = curl('statusline');
     }
     const file = path.join(dir, `${tab}.json`);
     fs.writeFileSync(file, JSON.stringify(settings, null, 2));
